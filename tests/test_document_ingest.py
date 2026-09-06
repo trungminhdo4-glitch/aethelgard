@@ -6,6 +6,7 @@ import json
 import zipfile
 from pathlib import Path
 from typing import cast
+from unittest import mock
 
 from aethelgard.document_ingest import (
     DOCUMENT_INVENTORY_NAME,
@@ -238,3 +239,57 @@ def test_document_ingest_json_scalar_boundary_is_exact(tmp_path: Path) -> None:
     summaries = cast(list[dict[str, object]], over_cap_report["summaries"])
     assert over_cap_documents[0]["truncated"] is True
     assert summaries[0]["truncated"] is True
+
+
+_PAGE_TEXT = "Access control is documented and reviewed quarterly by the owner."
+
+
+def _make_pdf_reader_mock(page_count: int) -> mock.MagicMock:
+    reader = mock.MagicMock()
+    reader.is_encrypted = False
+    pages = []
+    for _ in range(page_count):
+        page = mock.MagicMock()
+        page.extract_text.return_value = _PAGE_TEXT
+        pages.append(page)
+    reader.pages = pages
+    return reader
+
+
+def _run_pdf_ingest(tmp_path: Path, page_count: int, page_cap: int) -> dict[str, object]:
+    input_dir = tmp_path / "docs"
+    input_dir.mkdir()
+    (input_dir / "policy.pdf").write_bytes(b"%PDF-1.4 fake-idle-bytes")
+    fake_pypdf = mock.MagicMock()
+    fake_pypdf.PdfReader.return_value = _make_pdf_reader_mock(page_count)
+    with (
+        mock.patch("aethelgard.mvp1.pdf_handler._get_pypdf", return_value=fake_pypdf),
+        mock.patch("aethelgard.mvp1.pdf_handler.MAX_PDF_PAGES", page_cap),
+    ):
+        return cast(dict[str, object], run_document_ingest(input_dir))
+
+
+def test_document_ingest_flags_pdf_page_cap_as_truncated(tmp_path: Path) -> None:
+    report = _run_pdf_ingest(tmp_path, page_count=3, page_cap=2)
+    documents = cast(
+        list[dict[str, object]],
+        cast(dict[str, object], report["inventory"])["documents"],
+    )
+    summaries = cast(list[dict[str, object]], report["summaries"])
+
+    assert len(documents) == 1
+    assert documents[0]["status"] == "parsed"
+    assert documents[0]["truncated"] is True
+    assert summaries[0]["truncated"] is True
+
+
+def test_document_ingest_pdf_within_page_cap_not_truncated(tmp_path: Path) -> None:
+    report = _run_pdf_ingest(tmp_path, page_count=3, page_cap=10)
+    documents = cast(
+        list[dict[str, object]],
+        cast(dict[str, object], report["inventory"])["documents"],
+    )
+
+    assert len(documents) == 1
+    assert documents[0]["status"] == "parsed"
+    assert documents[0]["truncated"] is False

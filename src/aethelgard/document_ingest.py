@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Final, Literal, cast
 from xml.etree import ElementTree
 
-from aethelgard.mvp1 import DocumentParserError
+from aethelgard.mvp1 import DocumentParserError, pdf_handler
 from aethelgard.mvp1.pdf_handler import extract_pdf_text, is_pypdf_available
 from aethelgard.redaction_preflight import has_sensitive_markers, mask_sensitive_text
 
@@ -104,6 +104,14 @@ EXCLUDED_DIR_NAMES: Final[frozenset[str]] = frozenset(
 )
 FORBIDDEN_SOURCE_SUFFIXES: Final[frozenset[str]] = frozenset(
     {".db", ".db-shm", ".db-wal", ".log", ".sqlite", ".sqlite-shm", ".sqlite-wal", ".sqlite3"}
+)
+#: Errors that only abort the metadata-only PDF page-count check. A failed
+#: check reports ``truncated=False``; genuine parse problems still raise from
+#: ``parse_pdf_document`` immediately afterwards.
+_PDF_PAGE_CHECK_ERRORS: Final[tuple[type[BaseException], ...]] = (
+    OSError,
+    DocumentParserError,
+    *pdf_handler._PYPDF_READ_EXCEPTIONS,
 )
 FORBIDDEN_SOURCE_NAME_MARKERS: Final[tuple[str, ...]] = (
     ".env",
@@ -537,6 +545,32 @@ def parse_pdf_document(path: Path | str) -> str:
         raise DocumentIngestError("could not parse pdf document: %s" % Path(path).name) from exc
 
 
+def _pdf_page_limit_hit(path: Path) -> bool:
+    """Check whether a PDF holds more pages than the streaming page cap yields.
+
+    ``stream_pdf_pages`` stops at ``MAX_PDF_PAGES`` with only a log line, so
+    the ingest layer re-reads just the page count (metadata-only, no text
+    extraction) and surfaces the cap through the ``truncated`` flag instead
+    of silently dropping pages.
+    """
+    try:
+        pypdf_lib = pdf_handler._get_pypdf()
+        with path.open("rb") as handle:
+            reader = pypdf_lib.PdfReader(handle)
+            if bool(getattr(reader, "is_encrypted", False)):
+                return False
+            return bool(len(reader.pages) > pdf_handler.MAX_PDF_PAGES)
+    except _PDF_PAGE_CHECK_ERRORS:
+        return False
+
+
+def _parse_pdf_document_bounded(path: Path | str) -> tuple[str, bool]:
+    """Extract PDF text plus a flag when the streaming page cap dropped pages."""
+    source = Path(path)
+    page_capped = _pdf_page_limit_hit(source)
+    return parse_pdf_document(source), page_capped
+
+
 def mark_image_requires_ocr(path: Path | str) -> dict[str, object]:
     """Return a structured OCR-needed inventory marker for image files."""
     source = Path(path)
@@ -941,7 +975,7 @@ def _parse_by_type(path: Path, source_type: SourceType) -> tuple[str, bool]:
     if source_type == "xlsx":
         return _parse_xlsx_document_bounded(path)
     if source_type == "pdf":
-        return parse_pdf_document(path), False
+        return _parse_pdf_document_bounded(path)
     raise DocumentIngestError("unsupported source type: %s" % source_type)
 
 
