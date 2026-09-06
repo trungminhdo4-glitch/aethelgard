@@ -1,0 +1,53 @@
+{
+  "notices": [
+    {
+      "publication-number": "477861-2026",
+      "notice-uuid": "11111111-1111-4111-8111-111111111111",
+      "notice-version": "01",
+      "procedure-identifier": "proc-2026-001",
+      "eforms_sdk_version": "1.14",
+      "notice-title": {
+        "eng": ["Synthetic municipal network services"]
+      },
+      "buyer-name": "Synthetic Municipal Authority",
+      "buyer-country": "DEU",
+      "classification-cpv": ["72000000-5"],
+      "publication-date": "2026-08-20",
+      "deadline": "2026-10-01",
+      "notice-type": "cn-standard",
+      "contract-nature": "services"
+    },
+    {
+      "publication-number": "477861-2026",
+      "notice-uuid": "11111111-1111-4111-8111-111111111111",
+      "notice-version": "02",
+      "procedure-identifier": "proc-2026-001",
+      "changes-notice-ref": "11111111-1111-4111-8111-111111111111-01",
+      "eforms_sdk_version": "1.14",
+      "notice-title": {
+        "eng": ["Synthetic municipal network services (amended deadline)"]
+      },
+      "buyer-name": "Synthetic Municipal Authority",
+      "buyer-country": "DEU",
+      "classification-cpv": ["72000000-5"],
+      "publication-date": "2026-08-20",
+      "deadline": "2026-11-01",
+      "notice-type": "cn-standard",
+      "contract-nature": "services"
+    },
+    {
+      "publication-number": "477862-2026",
+      "procedure-identifier": "proc-2026-001",
+      "eforms_sdk_version": "1.13",
+      "notice-title": {
+        "eng": ["Synthetic regional data centre maintenance"]
+      },
+      "buyer-name": "Synthetic Regional Hospital",
+      "buyer-country": "FRA",
+      "classification-cpv": ["72000000-5"],
+      "publication-date": "2026-08-21",
+      "notice-type": "cn-standard",
+      "contract-nature": "services"
+    }
+  ]
+}

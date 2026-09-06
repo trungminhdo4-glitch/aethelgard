@@ -642,6 +642,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="Output TED notice inventory JSON file.",
     )
+    ted_notice_ingest_parser.add_argument(
+        "--policy",
+        required=False,
+        type=Path,
+        default=None,
+        help="Optional eForms SDK policy snapshot JSON file (default: packaged data).",
+    )
 
     benchmark_parser = subparsers.add_parser(
         "benchmark",
@@ -1616,6 +1623,7 @@ def _run_ted_notice(args: argparse.Namespace) -> int:
                 cast(Path, args.input),
                 cast(Path, args.manifest),
                 output_path,
+                policy_path=cast(Path | None, args.policy),
             )
         else:
             raise TedNoticeError("unknown ted-notice command: %s" % args.ted_notice_command)

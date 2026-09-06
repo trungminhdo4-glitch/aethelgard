@@ -7,17 +7,56 @@ context, retrieval date). This module parses a minimal canonical subset of
 each notice, records source provenance, and fails closed on unknown eForms
 SDK versions instead of silently misparsing procurement fields.
 
-Research basis (verified 2026-09-06, TED Developer Docs):
-- TED API v3 is the current unified gateway; the Search API needs no key.
-- Pagination mode is stateless and NOT consistency-guaranteed between
-  pages (notices can be missed or duplicated across pages); retrieval
-  context (query hash, page, limit, total) is therefore recorded per
-  inventory. Documented ceilings: max 15k retrievable notices per query,
-  max 250 notices per page.
-- eForms SDK 1.14 is the latest active version; 1.12 stays active until
-  2026-10-31; 1.15 and 2.0 are on the 2026 roadmap. Notices carry their
-  SDK version (``CustomizationID`` semantics); versions outside the
-  known-compatible set raise ``UnsupportedTedNoticeError``.
+Notice identity model (verified 2026-09-06 against TED Developer Docs,
+``docs.ted.europa.eu`` — eForms identifiers reference):
+
+* ``notice_id`` is the publication number (OPP-010, ``ojs-notice-id`` shape
+  ``XXXXXXXX-YYYY``), assigned by the Publications Office prior to
+  publication. It is NOT the eForms Notice Identifier.
+* ``notice_uuid`` is the eForms Notice Identifier (BT-701), a UUID v4
+  generated and assigned by OP/eSender. Despite the field label
+  "Notice identifier/version" (BT-701-notice), it carries only the
+  identifier — never the version (OP-TED/eForms-SDK issue #1384).
+* ``notice_version`` is the eForms Notice Version (BT-757): ``"01"`` for the
+  initial version, strictly increasing for later versions, two digits.
+  Absent (``""``) when a saved export does not carry version information.
+* ``procedure_id`` is the Procedure Identifier (BT-04), distinct from any
+  notice identity.
+* ``changes_notice_ref`` preserves a change-notice cross-version reference
+  (BT-758 semantics: ``UUID-vv`` or a publication number). A change notice
+  itself always carries its own BT-701, differing from the changed notice.
+
+Raw notice records are append-only within one inventory: two versions of the
+same publication coexist, derived state (``lineage``) exposes
+``latest_version`` / ``is_current`` / ``superseded_by``, and "latest" is
+never part of the primary identity. A conflicting ``(notice_id, version)``
+pair with a different content hash raises ``TedNoticeConflictError`` instead
+of silently overwriting; a byte-identical duplicate is deduplicated.
+
+eForms SDK policy is SNAPSHOT_BASED, never live. The production/offline
+ingestor reads ``data/ted_sdk_policy.json`` — a controlled metadata refresh
+artifact recording which SDK range TED considered active, from which source,
+and when — plus the locally supported set. "TED says active" never implies
+"our parser understands it": a TED-active but locally unsupported SDK raises
+``ActiveSdkUnsupportedError``.
+
+Research basis (primary sources, retrieved 2026-09-06):
+
+* TED API v3 is the current unified gateway; the Search API needs no key.
+* Pagination mode is stateless and NOT consistency-guaranteed between
+  pages; retrieval context is therefore recorded per inventory. Ceilings:
+  max 15k retrievable notices per query, max 250 notices per page.
+* eForms SDK lifespan policy (``eforms-common/active-versions``): a version
+  is "active" while TED Central Validation Service accepts notices built
+  with it; the manually listed table may lag and the TED Developer
+  Operations API version-range operation is the source of truth.
+* SDK 1.15.0 (released 2026-07-15, patch 1.15.1 on 2026-07-20) is therefore
+  TED-active; 1.12 stays active until 2026-10-31. Minor versions imply the
+  latest patch of that line; patch releases never affect validation.
+* Notices carry their SDK version via ``CustomizationID`` semantics
+  (``eforms-sdk-x.y``); the canonical subset accepts the bare ``x.y`` form
+  and normalizes ``x.y.z`` / ``eforms-sdk-x.y`` spellings to ``x.y``.
+* Job Object style guarantees do not apply here; TED-side truth only.
 """
 
 from __future__ import annotations
@@ -26,6 +65,8 @@ import hashlib
 import json
 import logging
 import re
+import sys
+import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Final, TypedDict, cast
@@ -39,10 +80,8 @@ TED_INVENTORY_TYPE: Final[str] = "ted_notice_inventory"
 TED_API_VERSION: Final[str] = "v3"
 TED_SEARCH_ENDPOINT: Final[str] = "https://api.ted.europa.eu/v3/notices/search"
 TED_SEARCH_HOST: Final[str] = "api.ted.europa.eu"
-# Known-compatible eForms SDK versions (active per Publications Office docs,
-# verified 2026-09-06). Anything else fails closed; extend deliberately with
-# a roadmap check, never by guessing.
-SUPPORTED_EFORMS_SDK_VERSIONS: Final[frozenset[str]] = frozenset({"1.12", "1.13", "1.14"})
+TED_SDK_POLICY_FILE_NAME: Final[str] = "ted_sdk_policy.json"
+TED_SDK_POLICY_SCHEMA_VERSION: Final[str] = "1.0"
 SUPPORTED_SCOPES: Final[frozenset[str]] = frozenset({"ACTIVE", "ALL"})
 SUPPORTED_PAGINATION_MODES: Final[frozenset[str]] = frozenset({"pagination", "iteration"})
 TED_NOTICE_ID_PREFIX: Final[str] = "TED-"
@@ -50,6 +89,7 @@ TED_ID_HASH_CHARS: Final[int] = 12
 TED_HASH_CHUNK_SIZE_BYTES: Final[int] = 1_048_576
 MAX_NOTICES: Final[int] = 2_000
 MAX_NOTICE_FIELD_CHARS: Final[int] = 256
+MAX_IDENTITY_FIELD_CHARS: Final[int] = 64
 MAX_SEARCH_API_PAGE_LIMIT: Final[int] = 250
 TED_REVIEW_CATEGORY: Final[str] = "procurement_notice"
 TED_MAPPED_CONTROLS: Final[tuple[str, ...]] = ("NIS2-SCRM-01",)
@@ -59,7 +99,15 @@ TED_DISCLAIMER: Final[str] = (
     "compliance decision. Pagination-mode exports are not consistency-guaranteed "
     "across pages; see the recorded retrieval context."
 )
+TED_EVIDENCE_SOURCE_KIND: Final[str] = "ted_notice_evidence_source"
 TED_NOTICE_ID_PATTERN: Final[re.Pattern[str]] = re.compile(r"^\d{1,7}-\d{4}$")
+TED_VERSION_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[0-9]{2}$")
+TED_SDK_PREFIX_PATTERN: Final[re.Pattern[str]] = re.compile(r"(?i)^eforms-sdk-")
+TED_SDK_MINOR_PATTERN: Final[re.Pattern[str]] = re.compile(r"^(\d+)\.(\d+)$")
+TED_UUID_VERSION_SUFFIX_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}-[0-9]{2}$"
+)
 SHA256_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-f0-9]{64}$")
 ISO_DATE_PATTERN: Final[re.Pattern[str]] = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 CPV_PATTERN: Final[re.Pattern[str]] = re.compile(r"^\d{8}(-\d)?$")
@@ -74,10 +122,23 @@ class UnsupportedTedNoticeError(TedNoticeError):
     """Raised for unknown TED API or eForms SDK versions (fail closed)."""
 
 
+class ActiveSdkUnsupportedError(UnsupportedTedNoticeError):
+    """Raised when TED considers an SDK version active but this build cannot parse it."""
+
+
+class TedNoticeConflictError(TedNoticeError):
+    """Raised when one (notice_id, version) identity carries conflicting content."""
+
+
 class TedNotice(TypedDict):
     notice_record_id: str
     notice_id: str
+    notice_uuid: str
+    notice_version: str
+    procedure_id: str
+    changes_notice_ref: str
     eforms_sdk_version: str
+    sdk_active: bool
     title: str
     buyer_name: str
     buyer_country: str
@@ -102,23 +163,155 @@ class TedRetrievalContext(TypedDict):
     license_note: str
 
 
+class TedSdkPolicy(TypedDict):
+    schema_version: str
+    source: str
+    retrieved_at: str
+    active_earliest: str
+    active_latest: str
+    active_excluded: tuple[str, ...]
+    locally_supported: tuple[str, ...]
+    policy_hash: str
+
+
 def build_ted_notice_inventory(
     input_path: Path | str,
     manifest_path: Path | str,
     out_path: Path | str | None = None,
+    policy_path: Path | str | None = None,
 ) -> dict[str, object]:
     """Build a deterministic notice inventory from a saved TED export."""
     source_path = Path(input_path)
+    policy = load_sdk_policy(policy_path)
     manifest = _validate_manifest(Path(manifest_path), source_path)
     payload = _read_export_json(source_path)
     raw_notices = _notice_sequence(payload)
-    notices = _extract_notices(raw_notices)
+    notices = _extract_notices(raw_notices, policy)
     source_hash = _file_sha256(source_path)
-    inventory = _inventory_document(source_path.name, source_hash, manifest, notices)
+    inventory = _inventory_document(source_path.name, source_hash, manifest, notices, policy)
     if out_path is not None:
         _write_json(Path(out_path), inventory)
     _LOGGER.info("ted-notice ingest complete: %d notices", len(notices))
     return inventory
+
+
+def load_sdk_policy(policy_path: Path | str | None = None) -> TedSdkPolicy:
+    """Load and verify the controlled eForms SDK policy snapshot (offline)."""
+    path = Path(policy_path) if policy_path is not None else _default_sdk_policy_path()
+    payload = _read_policy_json(path)
+    if str(payload.get("schema_version", "")).strip() != TED_SDK_POLICY_SCHEMA_VERSION:
+        raise TedNoticeError("TED SDK policy schema_version is invalid: %s" % path.name)
+    source = str(payload.get("source", "")).strip()
+    if not source:
+        raise TedNoticeError("TED SDK policy source is required: %s" % path.name)
+    retrieved_at = str(payload.get("retrieved_at", "")).strip()
+    if not ISO_DATE_PATTERN.match(retrieved_at):
+        raise TedNoticeError("TED SDK policy retrieved_at must be YYYY-MM-DD: %s" % path.name)
+    active_range = payload.get("active_range", {})
+    if not isinstance(active_range, Mapping):
+        raise TedNoticeError("TED SDK policy active_range must be an object: %s" % path.name)
+    earliest = _policy_minor_version(active_range.get("earliest"), "active_range.earliest", path)
+    latest = _policy_minor_version(active_range.get("latest"), "active_range.latest", path)
+    if _minor_tuple(earliest) > _minor_tuple(latest):
+        raise TedNoticeError("TED SDK policy active range is inverted: %s" % path.name)
+    excluded_raw = active_range.get("excluded", [])
+    if not isinstance(excluded_raw, Sequence) or isinstance(excluded_raw, (str, bytes, bytearray)):
+        raise TedNoticeError("TED SDK policy active_range.excluded must be an array")
+    excluded = tuple(
+        _policy_minor_version(entry, "active_range.excluded entry", path) for entry in excluded_raw
+    )
+    supported_raw = payload.get("locally_supported", [])
+    if not isinstance(supported_raw, Sequence) or isinstance(
+        supported_raw, (str, bytes, bytearray)
+    ):
+        raise TedNoticeError("TED SDK policy locally_supported must be an array")
+    if not supported_raw:
+        raise TedNoticeError("TED SDK policy locally_supported must not be empty")
+    supported = tuple(
+        _policy_minor_version(entry, "locally_supported entry", path) for entry in supported_raw
+    )
+    claimed_hash = str(payload.get("policy_hash", "")).strip()
+    if not SHA256_PATTERN.match(claimed_hash):
+        raise TedNoticeError("TED SDK policy policy_hash is invalid: %s" % path.name)
+    _verify_policy_hash(payload, claimed_hash, path)
+    return {
+        "schema_version": TED_SDK_POLICY_SCHEMA_VERSION,
+        "source": source,
+        "retrieved_at": retrieved_at,
+        "active_earliest": earliest,
+        "active_latest": latest,
+        "active_excluded": excluded,
+        "locally_supported": supported,
+        "policy_hash": claimed_hash,
+    }
+
+
+def ted_sdk_is_active(sdk_version: str, policy: TedSdkPolicy) -> bool:
+    """Return True iff a canonical minor SDK version is TED-active per policy."""
+    version = _minor_tuple(sdk_version)
+    return (
+        _minor_tuple(policy["active_earliest"]) <= version <= _minor_tuple(policy["active_latest"])
+        and sdk_version not in policy["active_excluded"]
+    )
+
+
+def ted_evidence_source(notice: Mapping[str, object], inventory_id: str) -> dict[str, object]:
+    """Describe the exact notice/version provenance for one candidate fact.
+
+    This is the smallest trace link between a TED inventory record and a
+    downstream candidate/evidence item: it binds the evidence to one
+    ``(notice_id, notice_version)`` identity plus the content hash that was
+    actually parsed. A newer notice version never rewrites this descriptor;
+    it produces a new one.
+    """
+    record_id = str(notice.get("notice_record_id", "")).strip()
+    notice_id = str(notice.get("notice_id", "")).strip()
+    version = str(notice.get("notice_version", "")).strip()
+    sdk_version = str(notice.get("eforms_sdk_version", "")).strip()
+    payload_hash = str(notice.get("payload_sha256", "")).strip()
+    if not record_id or not notice_id or not sdk_version:
+        raise TedNoticeError("TED notice record is missing provenance fields")
+    if not SHA256_PATTERN.match(payload_hash):
+        raise TedNoticeError("TED notice record has an invalid payload_sha256")
+    if not inventory_id.strip():
+        raise TedNoticeError("TED evidence source requires an inventory_id")
+    return {
+        "kind": TED_EVIDENCE_SOURCE_KIND,
+        "inventory_id": inventory_id.strip(),
+        "notice_record_id": record_id,
+        "publication_id": notice_id,
+        "notice_version": version,
+        "eforms_sdk_version": sdk_version,
+        "payload_sha256": payload_hash,
+    }
+
+
+def _default_sdk_policy_path() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / "data" / TED_SDK_POLICY_FILE_NAME
+    return Path(__file__).resolve().parents[2] / "data" / TED_SDK_POLICY_FILE_NAME
+
+
+def _policy_minor_version(value: object, field_name: str, path: Path) -> str:
+    text = str(value).strip() if not isinstance(value, bool) else ""
+    if not TED_SDK_MINOR_PATTERN.match(text):
+        raise TedNoticeError("TED SDK policy %s is invalid: %s" % (field_name, path.name))
+    return text
+
+
+def _minor_tuple(version: str) -> tuple[int, int]:
+    match = TED_SDK_MINOR_PATTERN.match(version)
+    if match is None:
+        raise TedNoticeError("invalid SDK minor version: %s" % version)
+    return (int(match.group(1)), int(match.group(2)))
+
+
+def _verify_policy_hash(payload: Mapping[str, object], claimed_hash: str, path: Path) -> None:
+    content = {key: value for key, value in payload.items() if key != "policy_hash"}
+    canonical = json.dumps(content, sort_keys=True, separators=(",", ":"))
+    actual = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    if actual != claimed_hash:
+        raise TedNoticeError("TED SDK policy hash mismatch: %s" % path.name)
 
 
 def _inventory_document(
@@ -126,24 +319,83 @@ def _inventory_document(
     source_hash: str,
     manifest: TedRetrievalContext,
     notices: tuple[TedNotice, ...],
+    policy: TedSdkPolicy,
 ) -> dict[str, object]:
     truncated = len(notices) > MAX_NOTICES
     kept = notices[:MAX_NOTICES] if truncated else notices
+    inventory_id = _stable_id("ted-inventory", source_hash, manifest["query_hash"])
     return {
         "schema_version": TED_SCHEMA_VERSION,
         "inventory_type": TED_INVENTORY_TYPE,
-        "inventory_id": _stable_id("ted-inventory", source_hash, manifest["query_hash"]),
+        "inventory_id": inventory_id,
         "source_label": _safe_export_text(source_label, "source label"),
         "notices_sha256": source_hash,
         "api_version": TED_API_VERSION,
         "retrieval": dict(manifest),
+        "sdk_policy": {
+            "policy_hash": policy["policy_hash"],
+            "retrieved_at": policy["retrieved_at"],
+            "source": policy["source"],
+            "active_earliest": policy["active_earliest"],
+            "active_latest": policy["active_latest"],
+            "active_excluded": list(policy["active_excluded"]),
+            "locally_supported": list(policy["locally_supported"]),
+        },
         "notice_count": len(kept),
         "notices": kept,
+        "lineage": _build_lineage(kept),
         "truncated": truncated,
         "original_notice_count": len(notices),
         "tool_version": __version__,
         "disclaimer": TED_DISCLAIMER,
     }
+
+
+def _build_lineage(notices: tuple[TedNotice, ...]) -> list[dict[str, object]]:
+    groups: dict[str, list[TedNotice]] = {}
+    for notice in notices:
+        groups.setdefault(notice["notice_id"], []).append(notice)
+    lineage: list[dict[str, object]] = []
+    for notice_id in sorted(groups):
+        records = groups[notice_id]
+        known = sorted({item["notice_version"] for item in records if item["notice_version"]})
+        latest = known[-1] if known else ""
+        current_id = ""
+        for item in records:
+            if item["notice_version"] == latest and latest:
+                current_id = item["notice_record_id"]
+                break
+        versions: list[dict[str, object]] = []
+        ordered = sorted(
+            records, key=lambda item: (item["notice_version"] == "", item["notice_version"])
+        )
+        for item in ordered:
+            version = item["notice_version"]
+            is_current = bool(version) and version == latest
+            versions.append(
+                {
+                    "version": version,
+                    "notice_record_id": item["notice_record_id"],
+                    "eforms_sdk_version": item["eforms_sdk_version"],
+                    "sdk_active": item["sdk_active"],
+                    "payload_sha256": item["payload_sha256"],
+                    "is_current": is_current,
+                    "superseded_by": None if is_current or not latest else current_id,
+                }
+            )
+        procedure_ids = sorted({item["procedure_id"] for item in records if item["procedure_id"]})
+        lineage.append(
+            {
+                "notice_id": notice_id,
+                "procedure_ids": procedure_ids,
+                "version_count": len(versions),
+                "latest_version": latest,
+                "currency_determinable": bool(latest),
+                "unknown_version_present": any(not item["notice_version"] for item in records),
+                "versions": versions,
+            }
+        )
+    return lineage
 
 
 def _validate_manifest(manifest_path: Path, source_path: Path) -> TedRetrievalContext:
@@ -206,31 +458,40 @@ def _validate_endpoint(endpoint: str) -> None:
         raise TedNoticeError("TED manifest endpoint host is invalid")
 
 
-def _extract_notices(raw_notices: Sequence[object]) -> tuple[TedNotice, ...]:
+def _extract_notices(raw_notices: Sequence[object], policy: TedSdkPolicy) -> tuple[TedNotice, ...]:
     notices: list[TedNotice] = []
-    seen_ids: set[str] = set()
+    seen: dict[tuple[str, str, str], TedNotice] = {}
     for index, value in enumerate(raw_notices, start=1):
         if not isinstance(value, Mapping):
             raise TedNoticeError("TED notice %d must be an object" % index)
-        notice = _extract_notice(cast(Mapping[str, object], value), index)
-        if notice["notice_id"] in seen_ids:
-            raise TedNoticeError("duplicate TED notice id: %s" % notice["notice_id"])
-        seen_ids.add(notice["notice_id"])
-        notices.append(notice)
+        notice = _extract_notice(cast(Mapping[str, object], value), index, policy)
+        key = (notice["notice_id"], notice["notice_version"], notice["notice_uuid"])
+        existing = seen.get(key)
+        if existing is None:
+            seen[key] = notice
+            notices.append(notice)
+        elif existing["payload_sha256"] != notice["payload_sha256"]:
+            raise TedNoticeConflictError(
+                "conflicting content for TED notice %s version %s"
+                % (notice["notice_id"], notice["notice_version"] or "unknown")
+            )
+        # Byte-identical duplicates are idempotent: keep the first record.
     return tuple(notices)
 
 
-def _extract_notice(value: Mapping[str, object], index: int) -> TedNotice:
+def _extract_notice(value: Mapping[str, object], index: int, policy: TedSdkPolicy) -> TedNotice:
     notice_id = str(value.get("publication-number", "")).strip()
     if not TED_NOTICE_ID_PATTERN.match(notice_id):
         raise TedNoticeError("TED notice %d has an invalid publication-number" % index)
-    sdk_version = str(value.get("eforms_sdk_version", "")).strip()
-    if not sdk_version:
-        raise TedNoticeError("TED notice %s is missing eforms_sdk_version" % notice_id)
-    if sdk_version not in SUPPORTED_EFORMS_SDK_VERSIONS:
-        raise UnsupportedTedNoticeError(
-            "TED notice %s uses unknown eForms SDK version: %s" % (notice_id, sdk_version)
-        )
+    notice_uuid = _optional_uuid(value.get("notice-uuid"), notice_id)
+    notice_version = _optional_version(value.get("notice-version"), notice_id)
+    procedure_id = _optional_identity_text(
+        value.get("procedure-identifier"), "procedure-identifier", notice_id
+    )
+    changes_ref = _optional_changes_ref(value.get("changes-notice-ref"), notice_id)
+    sdk_version, sdk_active = _resolve_sdk_version(
+        value.get("eforms_sdk_version"), notice_id, policy
+    )
     title = _multilingual_title(value.get("notice-title"), notice_id)
     buyer_name = _safe_optional_text(value.get("buyer-name"), "buyer-name", notice_id)
     buyer_country = str(value.get("buyer-country", "")).strip()
@@ -247,9 +508,23 @@ def _extract_notice(value: Mapping[str, object], index: int) -> TedNotice:
     )
     payload_sha256 = _stable_payload_hash(value)
     return {
-        "notice_record_id": "%s%s" % (TED_NOTICE_ID_PREFIX, _stable_id("notice", notice_id)),
+        "notice_record_id": "%s%s"
+        % (
+            TED_NOTICE_ID_PREFIX,
+            _stable_id(
+                "notice",
+                notice_id,
+                notice_version if notice_version else "version-unknown",
+                notice_uuid if notice_uuid else "no-uuid",
+            ),
+        ),
         "notice_id": notice_id,
+        "notice_uuid": notice_uuid,
+        "notice_version": notice_version,
+        "procedure_id": procedure_id,
+        "changes_notice_ref": changes_ref,
         "eforms_sdk_version": sdk_version,
+        "sdk_active": sdk_active,
         "title": title,
         "buyer_name": buyer_name,
         "buyer_country": buyer_country,
@@ -260,6 +535,102 @@ def _extract_notice(value: Mapping[str, object], index: int) -> TedNotice:
         "contract_nature": contract_nature,
         "payload_sha256": payload_sha256,
     }
+
+
+def _resolve_sdk_version(value: object, notice_id: str, policy: TedSdkPolicy) -> tuple[str, bool]:
+    raw = str(value).strip() if not isinstance(value, bool) else ""
+    if not raw:
+        raise TedNoticeError("TED notice %s is missing eforms_sdk_version" % notice_id)
+    canonical = _canonical_sdk_minor(raw, notice_id)
+    if canonical in policy["locally_supported"]:
+        return canonical, ted_sdk_is_active(canonical, policy)
+    if ted_sdk_is_active(canonical, policy):
+        raise ActiveSdkUnsupportedError(
+            "TED notice %s uses TED-active eForms SDK version %s which this build "
+            "cannot parse (locally supported: %s; policy %s retrieved %s)"
+            % (
+                notice_id,
+                canonical,
+                ", ".join(policy["locally_supported"]),
+                policy["policy_hash"][:TED_ID_HASH_CHARS],
+                policy["retrieved_at"],
+            )
+        )
+    raise UnsupportedTedNoticeError(
+        "TED notice %s uses unknown eForms SDK version: %s" % (notice_id, canonical)
+    )
+
+
+def _canonical_sdk_minor(raw: str, notice_id: str) -> str:
+    text = TED_SDK_PREFIX_PATTERN.sub("", raw.strip())
+    parts = text.split(".")
+    if len(parts) == 3 and all(part.isdigit() for part in parts):
+        # Patch releases never affect validation; the minor line implies its
+        # latest patch per the SDK versioning policy.
+        text = "%s.%s" % (parts[0], parts[1])
+    if not TED_SDK_MINOR_PATTERN.match(text):
+        raise TedNoticeError(
+            "TED notice %s has an invalid eforms_sdk_version: %s" % (notice_id, raw)
+        )
+    return text
+
+
+def _optional_version(value: object, notice_id: str) -> str:
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if not text:
+        return ""
+    if not TED_VERSION_PATTERN.match(text) or text == "00":
+        raise TedNoticeError("TED notice %s has an invalid notice-version" % notice_id)
+    return text
+
+
+def _optional_uuid(value: object, notice_id: str) -> str:
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if not text:
+        return ""
+    try:
+        parsed = uuid.UUID(text)
+    except (ValueError, AttributeError, TypeError) as exc:
+        raise TedNoticeError(
+            "TED notice %s has an invalid notice-uuid (BT-701 must be a UUID)" % notice_id
+        ) from exc
+    return str(parsed)
+
+
+def _optional_identity_text(value: object, field_name: str, notice_id: str) -> str:
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if not text:
+        return ""
+    if len(text) > MAX_IDENTITY_FIELD_CHARS:
+        raise TedNoticeError("TED notice %s: %s exceeds length limit" % (notice_id, field_name))
+    return text
+
+
+def _optional_changes_ref(value: object, notice_id: str) -> str:
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if not text:
+        return ""
+    if TED_UUID_VERSION_SUFFIX_PATTERN.match(text):
+        return text
+    try:
+        return str(uuid.UUID(text))
+    except (ValueError, AttributeError, TypeError):
+        pass
+    if TED_NOTICE_ID_PATTERN.match(text):
+        # Publication-number reference (ojs-notice-id) for TED XML notices.
+        return text
+    raise TedNoticeError(
+        "TED notice %s has an invalid changes-notice-ref (BT-758 must be UUID-vv "
+        "or a publication number)" % notice_id
+    )
 
 
 def _multilingual_title(value: object, notice_id: str) -> str:
@@ -366,6 +737,20 @@ def _read_manifest_json(path: Path) -> Mapping[str, object]:
         raise TedNoticeError("invalid TED manifest JSON: %s" % _safe_path_label(path)) from exc
     if not isinstance(payload, Mapping):
         raise TedNoticeError("TED manifest must contain a JSON object")
+    return cast(Mapping[str, object], payload)
+
+
+def _read_policy_json(path: Path) -> Mapping[str, object]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise TedNoticeError(
+            "could not read TED SDK policy (offline snapshot required): %s" % _safe_path_label(path)
+        ) from exc
+    except json.JSONDecodeError as exc:
+        raise TedNoticeError("invalid TED SDK policy JSON: %s" % _safe_path_label(path)) from exc
+    if not isinstance(payload, Mapping):
+        raise TedNoticeError("TED SDK policy must contain a JSON object")
     return cast(Mapping[str, object], payload)
 
 

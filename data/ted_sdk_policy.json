@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.0",
+  "source": "https://docs.ted.europa.eu/eforms-common/active-versions/ cross-checked with https://github.com/OP-TED/eForms-SDK/releases and TED eForms workshop minutes 2026-03 / 2026-06 (op.europa.eu). The manually listed TED table may lag; the TED Developer Operations API version-range operation is the authoritative source for the next refresh.",
+  "retrieved_at": "2026-09-06",
+  "active_range": {
+    "earliest": "1.12",
+    "latest": "1.15",
+    "excluded": []
+  },
+  "active_notes": "1.12 in extended lifespan until 2026-10-31. 1.13 extended until 2027-12-31. 1.14 standard lifespan until 2026-12-02, extended until 2027-12-31. 1.15.0 released 2026-07-15 and 1.15.1 on 2026-07-20, therefore TED-active per the SDK lifespan policy (acceptance starts right after release). 2.0.0-alpha.2 is a preview, not an active production version. Minor versions imply the latest patch of that line per the SDK versioning policy.",
+  "locally_supported": [
+    "1.12",
+    "1.13",
+    "1.14"
+  ],
+  "policy_hash": "f89103d35b9ef26546760f8e0bc040bb2d04a18f57cb8fe0c8aa3e167fa887c5"
+}

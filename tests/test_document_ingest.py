@@ -266,7 +266,7 @@ def _run_pdf_ingest(tmp_path: Path, page_count: int, page_cap: int) -> dict[str,
         mock.patch("aethelgard.mvp1.pdf_handler._get_pypdf", return_value=fake_pypdf),
         mock.patch("aethelgard.mvp1.pdf_handler.MAX_PDF_PAGES", page_cap),
     ):
-        return cast(dict[str, object], run_document_ingest(input_dir))
+        return run_document_ingest(input_dir)
 
 
 def test_document_ingest_flags_pdf_page_cap_as_truncated(tmp_path: Path) -> None:
