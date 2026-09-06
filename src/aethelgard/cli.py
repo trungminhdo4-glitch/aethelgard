@@ -109,6 +109,10 @@ from aethelgard.supplier_profile import (
     validate_supplier_profile_contract,
 )
 from aethelgard.supplier_risk import SUPPLIER_RISK_JSON_NAME, SupplierRiskError, run_supplier_risk
+from aethelgard.ted_notice import (
+    TedNoticeError,
+    build_ted_notice_inventory,
+)
 from aethelgard.triage import REPORT_JSON_NAME, run_eval, run_triage
 from aethelgard.trust_bundle import TrustBundleError, build_trust_bundle_preview
 
@@ -614,6 +618,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output public-data validation JSON file.",
     )
 
+    ted_notice_parser = subparsers.add_parser(
+        "ted-notice",
+        help="Build an offline notice inventory from a saved TED Search API v3 export.",
+    )
+    ted_notice_subparsers = ted_notice_parser.add_subparsers(
+        dest="ted_notice_command",
+        required=True,
+    )
+    ted_notice_ingest_parser = ted_notice_subparsers.add_parser(
+        "ingest",
+        help="Parse a saved TED export with its retrieval manifest.",
+    )
+    ted_notice_ingest_parser.add_argument(
+        "--input", required=True, type=Path, help="Saved TED Search API export JSON file."
+    )
+    ted_notice_ingest_parser.add_argument(
+        "--manifest", required=True, type=Path, help="Retrieval manifest JSON file."
+    )
+    ted_notice_ingest_parser.add_argument(
+        "--out",
+        required=True,
+        type=Path,
+        help="Output TED notice inventory JSON file.",
+    )
+
     benchmark_parser = subparsers.add_parser(
         "benchmark",
         help="Run, review, or export the offline public evidence benchmark.",
@@ -1016,6 +1045,7 @@ def main(argv: list[str] | None = None) -> int:
         "trust-bundle",
         "sbom",
         "public-data",
+        "ted-notice",
         "benchmark",
         "datagate",
         "supplier-profile",
@@ -1041,6 +1071,7 @@ def _run_local_workflow(args: argparse.Namespace) -> int:
         "trust-bundle": _run_trust_bundle,
         "sbom": _run_sbom,
         "public-data": _run_public_data,
+        "ted-notice": _run_ted_notice,
         "benchmark": _run_benchmark,
         "datagate": _run_datagate,
         "supplier-profile": _run_supplier_profile,
@@ -1571,6 +1602,26 @@ def _run_public_data(args: argparse.Namespace) -> int:
     except (ReviewApplyError, PublicDataError) as exc:
         print(
             "public-data %s failed: %s" % (args.public_data_command, exc),
+            file=sys.stderr,
+        )
+        return C_SCRM_ERROR_EXIT_CODE
+    return 0
+
+
+def _run_ted_notice(args: argparse.Namespace) -> int:
+    try:
+        output_path = _resolve_output_path(cast(Path, args.out))
+        if args.ted_notice_command == "ingest":
+            build_ted_notice_inventory(
+                cast(Path, args.input),
+                cast(Path, args.manifest),
+                output_path,
+            )
+        else:
+            raise TedNoticeError("unknown ted-notice command: %s" % args.ted_notice_command)
+    except (ReviewApplyError, TedNoticeError) as exc:
+        print(
+            "ted-notice %s failed: %s" % (args.ted_notice_command, exc),
             file=sys.stderr,
         )
         return C_SCRM_ERROR_EXIT_CODE

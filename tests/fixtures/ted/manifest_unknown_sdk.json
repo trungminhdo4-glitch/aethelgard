@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.0",
+  "api_version": "v3",
+  "endpoint": "https://api.ted.europa.eu/v3/notices/search",
+  "query_hash": "c94adea31c5390589e1e943dfe91e8e6912a6c49c256e74026958c12c9d800ac",
+  "scope": "ALL",
+  "pagination": {
+    "mode": "iteration",
+    "page": 1,
+    "limit": 10,
+    "total": 1
+  },
+  "retrieved_at": "2026-09-06",
+  "notices_sha256": "e651fd75eb850ecf2944c41aa5238996537ce5c15f2768080f30313918670449",
+  "license_note": "Synthetic fixture for offline tests only. No live TED retrieval was performed; buyer names and notices are invented and must never be treated as real procurement data."
+}

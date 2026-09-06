@@ -1,0 +1,17 @@
+{
+  "notices": [
+    {
+      "publication-number": "477853-2026",
+      "eforms_sdk_version": "9.9",
+      "notice-title": {
+        "eng": ["Synthetic notice on an unknown eForms version"]
+      },
+      "buyer-name": "Synthetic Buyer Authority",
+      "buyer-country": "DEU",
+      "classification-cpv": ["72000000-5"],
+      "publication-date": "2026-08-22",
+      "notice-type": "cn-standard",
+      "contract-nature": "services"
+    }
+  ]
+}

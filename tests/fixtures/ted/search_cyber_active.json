@@ -1,0 +1,32 @@
+{
+  "notices": [
+    {
+      "publication-number": "477851-2026",
+      "eforms_sdk_version": "1.14",
+      "notice-title": {
+        "eng": ["Synthetic cybersecurity operations centre services"],
+        "deu": ["Synthetische Dienste für ein Cyber-Abwehrzentrum"]
+      },
+      "buyer-name": "Synthetic Buyer Authority",
+      "buyer-country": "DEU",
+      "classification-cpv": ["72000000-5", "72212730-7"],
+      "publication-date": "2026-08-20",
+      "deadline": "2026-10-01",
+      "notice-type": "cn-standard",
+      "contract-nature": "services"
+    },
+    {
+      "publication-number": "477852-2026",
+      "eforms_sdk_version": "1.13",
+      "notice-title": {
+        "fra": ["Services fictifs de réponse aux incidents"]
+      },
+      "buyer-name": "Synthetic Regional Hospital",
+      "buyer-country": "FRA",
+      "classification-cpv": ["72000000-5"],
+      "publication-date": "2026-08-21",
+      "notice-type": "cn-standard",
+      "contract-nature": "services"
+    }
+  ]
+}
