@@ -39,6 +39,10 @@ MAX_QUESTION_ID_CHARS: Final[int] = 80
 MAX_MAPPED_CONTROLS: Final[int] = 3
 MAX_DRAFT_CLAIMS: Final[int] = 3
 MAX_MARKDOWN_CELL_CHARS: Final[int] = 240
+MAX_QUESTIONNAIRE_BYTES: Final[int] = 5_000_000
+QUESTION_COLUMN_ALIASES: Final[tuple[str, ...]] = ("question", "frage")
+QUESTION_ID_COLUMN_ALIASES: Final[tuple[str, ...]] = ("question_id", "id")
+CSV_DECODE_ENCODINGS: Final[tuple[str, ...]] = ("utf-8-sig", "utf-8", "cp1252")
 
 QuestionStatus = Literal["needs_evidence", "draft_review_required", "draft_ready"]
 
@@ -108,45 +112,112 @@ def run_questionnaire(
     return report
 
 
+def _decode_questionnaire_bytes(raw: bytes, source_name: str) -> str:
+    """Decode customer-supplied CSV bytes (Excel exports vary)."""
+    if len(raw) > MAX_QUESTIONNAIRE_BYTES:
+        raise QuestionnaireError("questionnaire file exceeds size limit")
+    for encoding in CSV_DECODE_ENCODINGS:
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    raise QuestionnaireError(
+        "questionnaire file is not decodable (tried utf-8 and cp1252): %s" % source_name
+    )
+
+
+def _detect_questionnaire_delimiter(text: str) -> str | None:
+    """Pick the delimiter whose header row exposes a known question column.
+
+    Header-driven (not csv.Sniffer, which misfires on short/CRLF samples):
+    try `;` then `,`, tab, pipe; first header containing a question alias wins.
+    Returns None when no candidate exposes a question column.
+    """
+    for candidate in (";", ",", "\t", "|"):
+        try:
+            header = next(csv.reader(text.splitlines(), delimiter=candidate), [])
+        except csv.Error:
+            continue
+        cells = {_safe_output_text(str(cell or "")).strip().lower() for cell in header}
+        if cells & set(QUESTION_COLUMN_ALIASES):
+            return candidate
+    return None
+
+
+def _resolve_questionnaire_columns(fieldnames: Sequence[str | None]) -> tuple[str, str | None]:
+    """Map real header cells to (question_key, id_key|None) via aliases."""
+    normalized = {
+        _safe_output_text(str(name or "")).strip().lower(): str(name) for name in fieldnames
+    }
+    question_key: str | None = None
+    id_key: str | None = None
+    for alias in QUESTION_COLUMN_ALIASES:
+        if alias in normalized:
+            question_key = normalized[alias]
+            break
+    for alias in QUESTION_ID_COLUMN_ALIASES:
+        if alias in normalized:
+            id_key = normalized[alias]
+            break
+    if question_key is None:
+        raise QuestionnaireError("questionnaire CSV is missing question column")
+    return question_key, id_key
+
+
 def read_questionnaire_csv(path: Path | str) -> list[QuestionnaireQuestion]:
-    """Import security questions from a CSV file."""
+    """Import security questions from a CSV file.
+
+    Tolerates real customer exports: UTF-8 (with/without BOM) or cp1252,
+    `;`/`,`/tab/pipe delimiters, blank lines, and `frage` headers.
+    Every failure stays inside QuestionnaireError.
+    """
     questions: list[QuestionnaireQuestion] = []
     seen_question_ids: set[str] = set()
-    with Path(path).open(encoding="utf-8", newline="") as csv_file:
-        reader = csv.DictReader(csv_file)
-        fieldnames = reader.fieldnames or []
-        if "question" not in fieldnames:
-            raise QuestionnaireError("questionnaire CSV is missing question column")
-        for row_number, row in enumerate(reader, start=2):
-            if len(questions) >= MAX_QUESTIONS:
-                raise QuestionnaireError("questionnaire exceeds maximum row count")
-            raw_question = str(row.get("question", "")).strip()
-            if not raw_question:
-                raise QuestionnaireError("questionnaire row %d is missing question" % row_number)
-            if len(raw_question) > MAX_QUESTION_CHARS:
-                raise QuestionnaireError(
-                    "questionnaire row %d exceeds question length limit" % row_number
-                )
-            raw_id = str(row.get("question_id") or row.get("id") or "").strip()
-            question_id = raw_id if raw_id else "%s%03d" % (QUESTION_ID_PREFIX, len(questions) + 1)
-            if len(question_id) > MAX_QUESTION_ID_CHARS:
-                raise QuestionnaireError(
-                    "questionnaire row %d exceeds question_id length limit" % row_number
-                )
-            safe_question_id = _safe_output_text(question_id)
-            if safe_question_id in seen_question_ids:
-                raise QuestionnaireError(
-                    "questionnaire row %d duplicates question_id %s"
-                    % (row_number, safe_question_id)
-                )
-            seen_question_ids.add(safe_question_id)
-            questions.append(
-                QuestionnaireQuestion(
-                    question_id=safe_question_id,
-                    question=_safe_output_text(raw_question),
-                    row_number=row_number,
-                )
+    source = Path(path)
+    try:
+        raw = source.read_bytes()
+    except OSError as exc:
+        raise QuestionnaireError("questionnaire file is not readable: %s" % source.name) from exc
+    text = _decode_questionnaire_bytes(raw, source.name)
+    delimiter = _detect_questionnaire_delimiter(text)
+    if delimiter is None:
+        raise QuestionnaireError("questionnaire CSV is missing question column")
+    reader = csv.DictReader(text.splitlines(), delimiter=delimiter)
+    question_key, id_key = _resolve_questionnaire_columns(reader.fieldnames or [])
+    for row_number, row in enumerate(reader, start=2):
+        if row is None:
+            continue
+        values = [value for key, value in row.items() if key is not None]
+        if not any(str(value or "").strip() for value in values):
+            continue
+        if len(questions) >= MAX_QUESTIONS:
+            raise QuestionnaireError("questionnaire exceeds maximum row count")
+        raw_question = str(row.get(question_key, "")).strip()
+        if not raw_question:
+            raise QuestionnaireError("questionnaire row %d is missing question" % row_number)
+        if len(raw_question) > MAX_QUESTION_CHARS:
+            raise QuestionnaireError(
+                "questionnaire row %d exceeds question length limit" % row_number
             )
+        raw_id = str(row.get(id_key, "") if id_key is not None else "").strip()
+        question_id = raw_id if raw_id else "%s%03d" % (QUESTION_ID_PREFIX, len(questions) + 1)
+        if len(question_id) > MAX_QUESTION_ID_CHARS:
+            raise QuestionnaireError(
+                "questionnaire row %d exceeds question_id length limit" % row_number
+            )
+        safe_question_id = _safe_output_text(question_id)
+        if safe_question_id in seen_question_ids:
+            raise QuestionnaireError(
+                "questionnaire row %d duplicates question_id %s" % (row_number, safe_question_id)
+            )
+        seen_question_ids.add(safe_question_id)
+        questions.append(
+            QuestionnaireQuestion(
+                question_id=safe_question_id,
+                question=_safe_output_text(raw_question),
+                row_number=row_number,
+            )
+        )
     return questions
 
 
@@ -271,9 +342,9 @@ def _build_draft_answer(evidence: Sequence[EvidenceRecord]) -> str:
             break
     claim_text = "; ".join(claims[:MAX_DRAFT_CLAIMS])
     if claim_text:
-        return (
-            "Evidence refs %s support this draft: %s. Human review required."
-            % (refs, claim_text)
+        return "Evidence refs %s support this draft: %s. Human review required." % (
+            refs,
+            claim_text,
         )
     return (
         "Evidence refs %s are available for the mapped controls, but no reusable claim text "
