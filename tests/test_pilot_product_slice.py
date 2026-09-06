@@ -136,9 +136,7 @@ def test_pilot_product_cli_supports_custom_db_inside_project(
         ]
     )
 
-    readiness = _read_json(
-        out_dir / SHAREABLE_REDACTED_DIR_NAME / PILOT_READINESS_REPORT_NAME
-    )
+    readiness = _read_json(out_dir / SHAREABLE_REDACTED_DIR_NAME / PILOT_READINESS_REPORT_NAME)
 
     assert exit_code == 0
     assert custom_db.is_file()
@@ -177,3 +175,110 @@ def test_workspace_inspect_and_purge_dry_run_use_known_targets(
     assert purge_report["dry_run"] is True
     assert any(str(target).endswith(LOCAL_PRIVATE_DIR_NAME) for target in purge_report["targets"])
     assert (out_dir / LOCAL_PRIVATE_DIR_NAME).is_dir()
+
+
+def _synthetic_ingest_report(
+    documents: list[dict[str, object]],
+) -> dict[str, object]:
+    return {
+        "inventory": {
+            "documents": documents,
+            "document_count": len(documents),
+        },
+        "evidence_map": {
+            "evidence": [],
+            "evidence_count": 0,
+            "coverage": [],
+        },
+    }
+
+
+def _synthetic_draft_report() -> dict[str, object]:
+    return {
+        "draft_answers": [],
+        "review_queue": [],
+        "missing_evidence": [],
+        "question_count": 0,
+    }
+
+
+def _parsed_document(source_path: str, *, truncated: bool) -> dict[str, object]:
+    return {
+        "document_id": "DOC-%s" % source_path,
+        "source_path": source_path,
+        "source_type": "text",
+        "status": "parsed",
+        "truncated": truncated,
+        "original_chars": 10,
+    }
+
+
+def test_coverage_report_warns_about_truncated_documents() -> None:
+    from aethelgard.pilot_product import render_coverage_report_markdown
+
+    ingest_report = _synthetic_ingest_report(
+        [
+            _parsed_document("notes.md", truncated=False),
+            _parsed_document("big_export.csv", truncated=True),
+        ]
+    )
+    rendered = render_coverage_report_markdown(ingest_report, _synthetic_draft_report())
+
+    assert "## Evidence Completeness" in rendered
+    assert "WARNING" in rendered
+    assert r"big\_export.csv" in rendered
+    assert "human review" in rendered.casefold()
+
+
+def test_coverage_report_confirms_clean_ingest_without_truncation() -> None:
+    from aethelgard.pilot_product import render_coverage_report_markdown
+
+    ingest_report = _synthetic_ingest_report([_parsed_document("notes.md", truncated=False)])
+    rendered = render_coverage_report_markdown(ingest_report, _synthetic_draft_report())
+
+    assert "without truncation" in rendered
+    assert "WARNING" not in rendered
+
+
+def test_pilot_slice_surfaces_csv_row_cap_truncation_end_to_end(tmp_path: Path) -> None:
+    import shutil
+
+    from aethelgard.pilot_product import (
+        COVERAGE_REPORT_MD_NAME,
+        PILOT_READINESS_REPORT_NAME,
+        run_pilot_product_slice,
+    )
+
+    workspace = tmp_path / "workspace"
+    documents_dir = workspace / "documents"
+    documents_dir.mkdir(parents=True)
+    shutil.copy(EXAMPLES_PILOT / "questionnaire_demo.csv", workspace / "questionnaire_demo.csv")
+    shutil.copy(
+        EXAMPLES_PILOT / "answer_library_demo.json",
+        workspace / "answer_library_demo.json",
+    )
+    (documents_dir / "small.md").write_text("Access control is documented.", encoding="utf-8")
+    rows = ["col_a,col_b"] + ["value_%d,other_%d" % (index, index) for index in range(305)]
+    (documents_dir / "wide_export.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    out_dir = tmp_path / "pilot-product"
+
+    result = run_pilot_product_slice(workspace, out_dir)
+
+    assert result["status"] in (
+        "PILOT_PRODUCT_SLICE_READY",
+        "PILOT_PRODUCT_SLICE_NEEDS_REVIEW",
+    )
+    shareable = out_dir / SHAREABLE_REDACTED_DIR_NAME
+    coverage = (shareable / COVERAGE_REPORT_MD_NAME).read_text(encoding="utf-8")
+    assert "WARNING" in coverage
+    assert r"wide\_export.csv" in coverage
+    readiness = _read_json(shareable / PILOT_READINESS_REPORT_NAME)
+    truncated_count = readiness["truncated_document_count"]
+    truncated_names = cast("list[str]", readiness["truncated_documents"])
+    readiness_checks = cast("list[dict[str, object]]", readiness["checks"])
+    assert isinstance(truncated_count, int) and truncated_count >= 1
+    assert any("wide_export.csv" in name for name in truncated_names)
+    assert any(
+        check["id"] == "truncated_documents_disclosed" and check["passed"]
+        for check in readiness_checks
+    )

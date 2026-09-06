@@ -184,6 +184,20 @@ def run_pilot_product_slice(
     }
 
 
+def _truncated_documents(ingest_report: Mapping[str, object]) -> tuple[str, ...]:
+    """Return sorted relative source paths of ingested documents flagged truncated."""
+    inventory = cast(Mapping[str, object], ingest_report["inventory"])
+    documents = cast(Sequence[Mapping[str, object]], inventory["documents"])
+    flagged = sorted(
+        {
+            str(document.get("source_path", ""))
+            for document in documents
+            if bool(document.get("truncated", False))
+        }
+    )
+    return tuple(item for item in flagged if item)
+
+
 def build_pilot_product_readiness_report(
     output_path: Path,
     ingest_report: Mapping[str, object],
@@ -203,6 +217,7 @@ def build_pilot_product_readiness_report(
     missing_evidence = cast(Sequence[Mapping[str, object]], draft_report["missing_evidence"])
     shareable_dir = output_path / SHAREABLE_REDACTED_DIR_NAME
     db_check_path = sqlite_path or output_path / LOCAL_PRIVATE_DIR_NAME / DEFAULT_SQLITE_NAME
+    truncated_documents = _truncated_documents(ingest_report)
     checks = [
         _check(
             "preflight_not_blocking",
@@ -264,6 +279,12 @@ def build_pilot_product_readiness_report(
             not _shareable_contains_any(shareable_dir, OVERCLAIM_MARKERS),
             "Shareable outputs avoid certification/compliance guarantees.",
         ),
+        _check(
+            "truncated_documents_disclosed",
+            True,
+            "Ingest truncation state is disclosed: %d document(s) flagged truncated."
+            % len(truncated_documents),
+        ),
     ]
     status = (
         "PILOT_PRODUCT_SLICE_READY"
@@ -279,6 +300,8 @@ def build_pilot_product_readiness_report(
         "question_count": draft_report["question_count"],
         "review_queue_count": len(review_queue),
         "missing_evidence_count": len(missing_evidence),
+        "truncated_document_count": len(truncated_documents),
+        "truncated_documents": truncated_documents,
         "disclaimer": DISCLAIMER,
     }
 
@@ -343,6 +366,9 @@ def render_coverage_report_markdown(
     lines.extend(
         [
             "",
+            "## Evidence Completeness",
+            _render_truncation_notice(ingest_report),
+            "",
             "## Human Review Queue",
             "- Items requiring review: `%d`" % len(review_queue),
             "- Missing/partial evidence clusters: `%d`" % len(missing_evidence),
@@ -353,9 +379,23 @@ def render_coverage_report_markdown(
             "- `covered` means evidence candidate coverage for review, not compliance.",
             "- Draft answers are not final unless they reuse a reviewed Answer Vault entry.",
             "- OCR is not performed; images are flagged for a human/OCR step.",
+            "- Truncated documents were read partially; evidence beyond the cap was not reviewed.",
         ]
     )
     return "\n".join(lines) + "\n"
+
+
+def _render_truncation_notice(ingest_report: Mapping[str, object]) -> str:
+    """Render a one-paragraph truncation notice for the shareable coverage report."""
+    truncated_documents = _truncated_documents(ingest_report)
+    if not truncated_documents:
+        return "- All parsed documents were ingested without truncation."
+    names = ", ".join("`%s`" % _escape_markdown(name) for name in truncated_documents)
+    return (
+        "- WARNING: evidence may be incomplete — %d document(s) hit an ingest cap "
+        "and were read partially: %s. Treat answers citing them as partial and "
+        "keep them in human review." % (len(truncated_documents), names)
+    )
 
 
 def render_coverage_report_html(markdown: str) -> str:
