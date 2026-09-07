@@ -100,8 +100,12 @@ TED_DISCLAIMER: Final[str] = (
     "across pages; see the recorded retrieval context."
 )
 TED_EVIDENCE_SOURCE_KIND: Final[str] = "ted_notice_evidence_source"
+TED_CANDIDATE_KIND: Final[str] = "ted_procurement_candidate"
 TED_NOTICE_ID_PATTERN: Final[re.Pattern[str]] = re.compile(r"^\d{1,7}-\d{4}$")
 TED_VERSION_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[0-9]{2}$")
+TED_REASON_CODE_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+TED_CHANGE_REASON_CANCEL: Final[str] = "cancel"
+TED_CHANGE_REASON_CANCEL_INTENT: Final[str] = "cancel-intent"
 TED_SDK_PREFIX_PATTERN: Final[re.Pattern[str]] = re.compile(r"(?i)^eforms-sdk-")
 TED_SDK_MINOR_PATTERN: Final[re.Pattern[str]] = re.compile(r"^(\d+)\.(\d+)$")
 TED_UUID_VERSION_SUFFIX_PATTERN: Final[re.Pattern[str]] = re.compile(
@@ -137,6 +141,7 @@ class TedNotice(TypedDict):
     notice_version: str
     procedure_id: str
     changes_notice_ref: str
+    change_reason: str
     eforms_sdk_version: str
     sdk_active: bool
     title: str
@@ -193,6 +198,30 @@ def build_ted_notice_inventory(
         _write_json(Path(out_path), inventory)
     _LOGGER.info("ted-notice ingest complete: %d notices", len(notices))
     return inventory
+
+
+def assert_inventory_matches_source(
+    input_path: Path | str,
+    manifest_path: Path | str,
+    inventory: Mapping[str, object],
+    policy_path: Path | str | None = None,
+) -> None:
+    """Rebuild an inventory from source and require byte-level equality.
+
+    A stored inventory whose notices were hand-edited after ingest must never
+    be laundered into downstream candidates: the rebuild from the verified
+    export+manifest is deterministic, so any divergence fails closed here.
+    """
+    rebuilt = build_ted_notice_inventory(input_path, manifest_path, None, policy_path)
+    if _canonical_json(rebuilt) != _canonical_json(dict(inventory)):
+        raise TedNoticeError(
+            "stored TED inventory does not match the rebuilt source export; "
+            "re-ingest from the verified export instead of editing inventories"
+        )
+
+
+def _canonical_json(payload: Mapping[str, object]) -> str:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
 
 
 def load_sdk_policy(policy_path: Path | str | None = None) -> TedSdkPolicy:
@@ -344,6 +373,7 @@ def _inventory_document(
         "notice_count": len(kept),
         "notices": kept,
         "lineage": _build_lineage(kept),
+        "lifecycle": _resolve_lifecycle(kept),
         "truncated": truncated,
         "original_notice_count": len(notices),
         "tool_version": __version__,
@@ -396,6 +426,317 @@ def _build_lineage(notices: tuple[TedNotice, ...]) -> list[dict[str, object]]:
             }
         )
     return lineage
+
+
+def _parse_change_ref(ref: str) -> tuple[str, str, str, str]:
+    """Split a validated BT-758 reference into (kind, uuid, version, publication).
+
+    Kinds: ``uuid_version`` (UUID-vv, exact revision), ``uuid`` (bare UUID,
+    identity only), ``publication`` (ojs-notice-id). The value was already
+    shape-validated at parse time; this only classifies.
+    """
+    if TED_UUID_VERSION_SUFFIX_PATTERN.match(ref):
+        return ("uuid_version", ref[:-3].lower(), ref[-2:], "")
+    try:
+        return ("uuid", str(uuid.UUID(ref)), "", "")
+    except (ValueError, AttributeError, TypeError):
+        return ("publication", "", "", ref)
+
+
+def _resolve_lifecycle(notices: tuple[TedNotice, ...]) -> dict[str, object]:
+    """Derive the notice/change lifecycle without mutating raw records.
+
+    Identities lead on BT-701: revisions sharing one Notice Identifier form
+    one identity, change notices keep their own BT-701 and link targets via
+    BT-758. Cancel notices never join a change chain; they mark the targeted
+    identity via ``cancelled_by``. Anything unresolvable is reported
+    explicitly (``missing_reference`` / ``missing_revision``) — never
+    silently pointed at "latest".
+    """
+    exact, by_uuid, by_pub = _index_revision_records(notices)
+    issues: list[str] = []
+    changes, targeted_by = _resolve_change_entries(notices, exact, by_uuid, by_pub, issues)
+    identities = _build_lifecycle_identities(by_uuid, changes, targeted_by, issues)
+    procedures = _build_lifecycle_procedures(notices, changes)
+    return {
+        "identities": identities,
+        "procedures": procedures,
+        "changes": changes,
+        "unresolved": [
+            entry for entry in changes if str(entry["resolution"]).startswith("missing")
+        ],
+        "issues": sorted(set(issues)),
+    }
+
+
+def _index_revision_records(
+    notices: tuple[TedNotice, ...],
+) -> tuple[
+    dict[tuple[str, str], TedNotice], dict[str, list[TedNotice]], dict[str, list[TedNotice]]
+]:
+    exact: dict[tuple[str, str], TedNotice] = {}
+    by_uuid: dict[str, list[TedNotice]] = {}
+    by_pub: dict[str, list[TedNotice]] = {}
+    for item in notices:
+        if item["notice_uuid"]:
+            by_uuid.setdefault(item["notice_uuid"], []).append(item)
+            if item["notice_version"]:
+                exact[(item["notice_uuid"], item["notice_version"])] = item
+        by_pub.setdefault(item["notice_id"], []).append(item)
+    return exact, by_uuid, by_pub
+
+
+def _resolve_change_target(
+    kind: str,
+    ref_uuid: str,
+    ref_version: str,
+    ref_pub: str,
+    exact: dict[tuple[str, str], TedNotice],
+    by_uuid: dict[str, list[TedNotice]],
+    by_pub: dict[str, list[TedNotice]],
+) -> tuple[TedNotice | None, str, str, str]:
+    """Resolve one BT-758 reference to a target record plus verdict details."""
+    target: TedNotice | None = None
+    resolution = ""
+    target_uuid = ref_uuid
+    target_version = ref_version
+    if kind == "uuid_version":
+        target = exact.get((ref_uuid, ref_version))
+        if target is not None:
+            resolution = "resolved"
+        elif ref_uuid in by_uuid:
+            resolution = "missing_revision"
+        else:
+            resolution = "missing_reference"
+    elif kind == "uuid":
+        known = sorted(
+            entry["notice_version"]
+            for entry in by_uuid.get(ref_uuid, [])
+            if entry["notice_version"]
+        )
+        if known:
+            target_version = known[-1]
+            target = exact.get((ref_uuid, target_version))
+            resolution = "resolved_uuid_latest"
+        else:
+            target_version = ""
+            resolution = "missing_reference"
+    else:
+        versions = sorted(
+            entry["notice_version"] for entry in by_pub.get(ref_pub, []) if entry["notice_version"]
+        )
+        if ref_pub not in by_pub:
+            target_uuid = ""
+            target_version = ""
+            resolution = "missing_reference"
+        else:
+            target_version = versions[-1] if versions else ""
+            target = next(
+                (entry for entry in by_pub[ref_pub] if entry["notice_version"] == target_version),
+                by_pub[ref_pub][0],
+            )
+            resolution = "resolved_publication_latest"
+    return target, resolution, target_uuid, target_version
+
+
+def _resolve_change_entries(
+    notices: tuple[TedNotice, ...],
+    exact: dict[tuple[str, str], TedNotice],
+    by_uuid: dict[str, list[TedNotice]],
+    by_pub: dict[str, list[TedNotice]],
+    issues: list[str],
+) -> tuple[list[dict[str, object]], dict[str, list[dict[str, object]]]]:
+    changes: list[dict[str, object]] = []
+    targeted_by: dict[str, list[dict[str, object]]] = {}
+    for item in sorted(notices, key=lambda entry: entry["notice_record_id"]):
+        if not item["changes_notice_ref"]:
+            continue
+        kind, ref_uuid, ref_version, ref_pub = _parse_change_ref(item["changes_notice_ref"])
+        target, resolution, target_uuid, target_version = _resolve_change_target(
+            kind, ref_uuid, ref_version, ref_pub, exact, by_uuid, by_pub
+        )
+        entry: dict[str, object] = {
+            "change_record_id": item["notice_record_id"],
+            "change_uuid": item["notice_uuid"],
+            "change_publication_id": item["notice_id"],
+            "ref_raw": item["changes_notice_ref"],
+            "ref_kind": kind,
+            "target_uuid": target_uuid,
+            "target_version": target_version,
+            "target_record_id": target["notice_record_id"] if target is not None else None,
+            "resolution": resolution,
+            "change_reason": item["change_reason"],
+            "cancel_marker": _cancel_marker(item["change_reason"], True),
+        }
+        changes.append(entry)
+        if target is not None:
+            targeted_by.setdefault(target["notice_record_id"], []).append(entry)
+            _check_change_type_match(item, target, issues)
+    return changes, targeted_by
+
+
+def _check_change_type_match(item: TedNotice, target: TedNotice, issues: list[str]) -> None:
+    if (
+        item["notice_type"]
+        and target["notice_type"]
+        and item["notice_type"] != target["notice_type"]
+    ):
+        issues.append(
+            "notice-type mismatch: change %s (%s) targets %s (%s); "
+            "a change notice must carry the original form/type"
+            % (
+                item["notice_record_id"],
+                item["notice_type"],
+                target["notice_record_id"],
+                target["notice_type"],
+            )
+        )
+
+
+def _walk_identity_chain(
+    own_records: set[str],
+    targeted_by: dict[str, list[dict[str, object]]],
+    issues: list[str],
+) -> tuple[list[str], str | None, str | None]:
+    """Follow downstream change edges from one identity (cycle-safe).
+
+    Cancel notices never join the chain; they mark the identity instead.
+    """
+    chain: list[str] = []
+    visited: set[str] = set(own_records)
+    stack = sorted(own_records)
+    cancelled_by: str | None = None
+    cancelled_by_record = ""
+    cancel_intent_by: str | None = None
+    while stack:
+        current = stack.pop(0)
+        edges = sorted(targeted_by.get(current, []), key=lambda edge: str(edge["change_record_id"]))
+        for edge in edges:
+            edge_uuid = str(edge["change_uuid"])
+            edge_record = str(edge["change_record_id"])
+            if edge["cancel_marker"] == TED_CHANGE_REASON_CANCEL:
+                if cancelled_by is None or edge_record < cancelled_by_record:
+                    cancelled_by = edge_uuid
+                    cancelled_by_record = edge_record
+                continue
+            if edge["cancel_marker"] == TED_CHANGE_REASON_CANCEL_INTENT:
+                if cancel_intent_by is None:
+                    cancel_intent_by = edge_uuid
+                continue
+            if edge_record in visited:
+                issues.append("change cycle detected involving %s near %s" % (edge_uuid, current))
+                continue
+            visited.add(edge_record)
+            if edge_uuid and edge_uuid not in chain:
+                chain.append(edge_uuid)
+            stack.append(edge_record)
+    return chain, cancelled_by, cancel_intent_by
+
+
+def _build_lifecycle_identities(
+    by_uuid: dict[str, list[TedNotice]],
+    changes: list[dict[str, object]],
+    targeted_by: dict[str, list[dict[str, object]]],
+    issues: list[str],
+) -> list[dict[str, object]]:
+    identities: list[dict[str, object]] = []
+    for notice_uuid in sorted(by_uuid):
+        members = by_uuid[notice_uuid]
+        known = sorted({entry["notice_version"] for entry in members if entry["notice_version"]})
+        own_records = {entry["notice_record_id"] for entry in members}
+        chain, cancelled_by, cancel_intent_by = _walk_identity_chain(
+            own_records, targeted_by, issues
+        )
+        if known:
+            latest_revision = next(
+                entry for entry in members if entry["notice_version"] == known[-1]
+            )
+            terminal = chain[-1] if chain else None
+            if terminal is not None:
+                effective_record = next(
+                    (
+                        str(change["change_record_id"])
+                        for change in changes
+                        if str(change["change_uuid"]) == terminal
+                    ),
+                    str(latest_revision["notice_record_id"]),
+                )
+            else:
+                effective_record = str(latest_revision["notice_record_id"])
+        else:
+            effective_record = str(members[0]["notice_record_id"])
+        own_markers = sorted(
+            {
+                _cancel_marker(entry["change_reason"], bool(entry["changes_notice_ref"]))
+                for entry in members
+            }
+        )
+        own_marker = next((marker for marker in own_markers if marker != "original"), "original")
+        identities.append(
+            {
+                "notice_uuid": notice_uuid,
+                "publication_ids": sorted({entry["notice_id"] for entry in members}),
+                "procedure_ids": sorted(
+                    {entry["procedure_id"] for entry in members if entry["procedure_id"]}
+                ),
+                "revisions": [
+                    {
+                        "version": entry["notice_version"],
+                        "notice_record_id": entry["notice_record_id"],
+                        "publication_id": entry["notice_id"],
+                        "eforms_sdk_version": entry["eforms_sdk_version"],
+                        "sdk_active": entry["sdk_active"],
+                        "payload_sha256": entry["payload_sha256"],
+                    }
+                    for entry in sorted(
+                        members,
+                        key=lambda entry: (entry["notice_version"] == "", entry["notice_version"]),
+                    )
+                ],
+                "latest_version": known[-1] if known else "",
+                "change_chain": chain,
+                "effective_record_id": effective_record,
+                "cancel_marker": own_marker,
+                "cancelled_by": cancelled_by,
+                "cancel_intent_by": cancel_intent_by,
+            }
+        )
+    return identities
+
+
+def _build_lifecycle_procedures(
+    notices: tuple[TedNotice, ...], changes: list[dict[str, object]]
+) -> list[dict[str, object]]:
+    procedures: list[dict[str, object]] = []
+    proc_groups: dict[str, list[TedNotice]] = {}
+    for item in notices:
+        if item["procedure_id"]:
+            proc_groups.setdefault(item["procedure_id"], []).append(item)
+    for procedure_id in sorted(proc_groups):
+        members = proc_groups[procedure_id]
+        member_records = {entry["notice_record_id"] for entry in members}
+        proc_changes = [
+            entry for entry in changes if str(entry["change_record_id"]) in member_records
+        ]
+        procedures.append(
+            {
+                "procedure_id": procedure_id,
+                "notice_uuids": sorted(
+                    {entry["notice_uuid"] for entry in members if entry["notice_uuid"]}
+                ),
+                "publication_ids": sorted({entry["notice_id"] for entry in members}),
+                "revision_count": len(members),
+                "change_count": len(proc_changes),
+                "unresolved_count": len(
+                    [
+                        entry
+                        for entry in proc_changes
+                        if str(entry["resolution"]).startswith("missing")
+                    ]
+                ),
+            }
+        )
+    return procedures
 
 
 def _validate_manifest(manifest_path: Path, source_path: Path) -> TedRetrievalContext:
@@ -465,18 +806,35 @@ def _extract_notices(raw_notices: Sequence[object], policy: TedSdkPolicy) -> tup
         if not isinstance(value, Mapping):
             raise TedNoticeError("TED notice %d must be an object" % index)
         notice = _extract_notice(cast(Mapping[str, object], value), index, policy)
-        key = (notice["notice_id"], notice["notice_version"], notice["notice_uuid"])
+        key = _revision_key(notice)
         existing = seen.get(key)
         if existing is None:
             seen[key] = notice
             notices.append(notice)
         elif existing["payload_sha256"] != notice["payload_sha256"]:
             raise TedNoticeConflictError(
-                "conflicting content for TED notice %s version %s"
-                % (notice["notice_id"], notice["notice_version"] or "unknown")
+                "conflicting content for TED revision %s" % _revision_label(notice)
             )
         # Byte-identical duplicates are idempotent: keep the first record.
     return tuple(notices)
+
+
+def _revision_key(notice: TedNotice) -> tuple[str, str, str]:
+    """Primary revision identity: (BT-701, BT-757), publication fallback.
+
+    Search API exports are publication-centric, so a UUID-less export still
+    yields a stable identity — but whenever BT-701 is present it leads, per
+    the official lifecycle where revisions share one Notice Identifier.
+    """
+    if notice["notice_uuid"]:
+        return ("uuid", notice["notice_uuid"], notice["notice_version"])
+    return ("pub", notice["notice_id"], notice["notice_version"])
+
+
+def _revision_label(notice: TedNotice) -> str:
+    if notice["notice_uuid"]:
+        return "%s/%s" % (notice["notice_uuid"], notice["notice_version"] or "unknown")
+    return "%s/%s" % (notice["notice_id"], notice["notice_version"] or "unknown")
 
 
 def _extract_notice(value: Mapping[str, object], index: int, policy: TedSdkPolicy) -> TedNotice:
@@ -489,6 +847,7 @@ def _extract_notice(value: Mapping[str, object], index: int, policy: TedSdkPolic
         value.get("procedure-identifier"), "procedure-identifier", notice_id
     )
     changes_ref = _optional_changes_ref(value.get("changes-notice-ref"), notice_id)
+    change_reason = _optional_reason_code(value.get("change-reason-code"), notice_id)
     sdk_version, sdk_active = _resolve_sdk_version(
         value.get("eforms_sdk_version"), notice_id, policy
     )
@@ -523,6 +882,7 @@ def _extract_notice(value: Mapping[str, object], index: int, policy: TedSdkPolic
         "notice_version": notice_version,
         "procedure_id": procedure_id,
         "changes_notice_ref": changes_ref,
+        "change_reason": change_reason,
         "eforms_sdk_version": sdk_version,
         "sdk_active": sdk_active,
         "title": title,
@@ -610,6 +970,35 @@ def _optional_identity_text(value: object, field_name: str, notice_id: str) -> s
     if len(text) > MAX_IDENTITY_FIELD_CHARS:
         raise TedNoticeError("TED notice %s: %s exceeds length limit" % (notice_id, field_name))
     return text
+
+
+def _optional_reason_code(value: object, notice_id: str) -> str:
+    """Parse the BT-140 change reason code (change-corrig-justification codelist).
+
+    Only ``cancel`` and ``cancel-intent`` carry lifecycle semantics here; any
+    other well-formed code passes through as ``other`` and is never silently
+    interpreted. Malformed codes fail closed.
+    """
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if not text:
+        return ""
+    if not TED_REASON_CODE_PATTERN.match(text):
+        raise TedNoticeError("TED notice %s has an invalid change-reason-code" % notice_id)
+    return text
+
+
+def _cancel_marker(change_reason: str, has_ref: bool) -> str:
+    if change_reason == TED_CHANGE_REASON_CANCEL:
+        return TED_CHANGE_REASON_CANCEL
+    if change_reason == TED_CHANGE_REASON_CANCEL_INTENT:
+        return TED_CHANGE_REASON_CANCEL_INTENT
+    if has_ref:
+        return "change"
+    if change_reason:
+        return "other"
+    return "original"
 
 
 def _optional_changes_ref(value: object, notice_id: str) -> str:

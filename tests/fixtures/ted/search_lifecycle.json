@@ -1,0 +1,95 @@
+{
+  "notices": [
+    {
+      "publication-number": "477871-2026",
+      "notice-uuid": "22222222-2222-4222-8222-222222222222",
+      "notice-version": "01",
+      "procedure-identifier": "proc-2026-002",
+      "eforms_sdk_version": "1.14",
+      "notice-title": {
+        "eng": ["Synthetic road maintenance framework"]
+      },
+      "buyer-name": "Synthetic Roads Authority",
+      "buyer-country": "DEU",
+      "classification-cpv": ["72000000-5"],
+      "publication-date": "2026-08-20",
+      "deadline": "2026-10-01",
+      "notice-type": "cn-standard",
+      "contract-nature": "services"
+    },
+    {
+      "publication-number": "477872-2026",
+      "notice-uuid": "33333333-3333-4333-8333-333333333333",
+      "notice-version": "01",
+      "procedure-identifier": "proc-2026-002",
+      "changes-notice-ref": "22222222-2222-4222-8222-222222222222-01",
+      "change-reason-code": "update-add",
+      "eforms_sdk_version": "1.14",
+      "notice-title": {
+        "eng": ["Synthetic road maintenance framework (change 1)"]
+      },
+      "buyer-name": "Synthetic Roads Authority",
+      "buyer-country": "DEU",
+      "classification-cpv": ["72000000-5"],
+      "publication-date": "2026-08-25",
+      "deadline": "2026-11-01",
+      "notice-type": "cn-standard",
+      "contract-nature": "services"
+    },
+    {
+      "publication-number": "477873-2026",
+      "notice-uuid": "44444444-4444-4444-8444-444444444444",
+      "notice-version": "01",
+      "procedure-identifier": "proc-2026-002",
+      "changes-notice-ref": "33333333-3333-4333-8333-333333333333-01",
+      "change-reason-code": "update-add",
+      "eforms_sdk_version": "1.14",
+      "notice-title": {
+        "eng": ["Synthetic road maintenance framework (change 2)"]
+      },
+      "buyer-name": "Synthetic Roads Authority",
+      "buyer-country": "DEU",
+      "classification-cpv": ["72000000-5"],
+      "publication-date": "2026-08-28",
+      "deadline": "2026-12-01",
+      "notice-type": "cn-standard",
+      "contract-nature": "services"
+    },
+    {
+      "publication-number": "477874-2026",
+      "notice-uuid": "55555555-5555-4555-8555-555555555555",
+      "notice-version": "01",
+      "procedure-identifier": "proc-2026-003",
+      "changes-notice-ref": "99999999-9999-4999-8999-999999999999-01",
+      "change-reason-code": "update-add",
+      "eforms_sdk_version": "1.14",
+      "notice-title": {
+        "eng": ["Synthetic change pointing at an unknown notice"]
+      },
+      "buyer-name": "Synthetic Ports Authority",
+      "buyer-country": "DEU",
+      "classification-cpv": ["72000000-5"],
+      "publication-date": "2026-08-29",
+      "notice-type": "cn-standard",
+      "contract-nature": "services"
+    },
+    {
+      "publication-number": "477875-2026",
+      "notice-uuid": "66666666-6666-4666-8666-666666666666",
+      "notice-version": "01",
+      "procedure-identifier": "proc-2026-002",
+      "changes-notice-ref": "22222222-2222-4222-8222-222222222222-01",
+      "change-reason-code": "cancel",
+      "eforms_sdk_version": "1.14",
+      "notice-title": {
+        "eng": ["Synthetic road maintenance framework (cancel notice)"]
+      },
+      "buyer-name": "Synthetic Roads Authority",
+      "buyer-country": "DEU",
+      "classification-cpv": ["72000000-5"],
+      "publication-date": "2026-08-30",
+      "notice-type": "cn-standard",
+      "contract-nature": "services"
+    }
+  ]
+}

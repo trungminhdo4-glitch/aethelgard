@@ -109,8 +109,10 @@ from aethelgard.supplier_profile import (
     validate_supplier_profile_contract,
 )
 from aethelgard.supplier_risk import SUPPLIER_RISK_JSON_NAME, SupplierRiskError, run_supplier_risk
+from aethelgard.ted_candidate import build_notice_candidates_document
 from aethelgard.ted_notice import (
     TedNoticeError,
+    assert_inventory_matches_source,
     build_ted_notice_inventory,
 )
 from aethelgard.triage import REPORT_JSON_NAME, run_eval, run_triage
@@ -648,6 +650,33 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Optional eForms SDK policy snapshot JSON file (default: packaged data).",
+    )
+    ted_notice_candidates_parser = ted_notice_subparsers.add_parser(
+        "candidates",
+        help="Build review-gated procurement candidates from a stored inventory.",
+    )
+    ted_notice_candidates_parser.add_argument(
+        "--inventory", required=True, type=Path, help="Stored TED notice inventory JSON file."
+    )
+    ted_notice_candidates_parser.add_argument(
+        "--out",
+        required=True,
+        type=Path,
+        help="Output TED candidate JSON file.",
+    )
+    ted_notice_candidates_parser.add_argument(
+        "--input",
+        required=False,
+        type=Path,
+        default=None,
+        help="Optional saved TED export to re-verify the inventory against.",
+    )
+    ted_notice_candidates_parser.add_argument(
+        "--manifest",
+        required=False,
+        type=Path,
+        default=None,
+        help="Retrieval manifest matching --input (required with --input).",
     )
 
     benchmark_parser = subparsers.add_parser(
@@ -1314,6 +1343,7 @@ def _write_demo_summary(output_path: Path, trust_bundle_dir: Path) -> None:
 
 
 def _write_json(path: Path, payload: Mapping[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
@@ -1615,6 +1645,18 @@ def _run_public_data(args: argparse.Namespace) -> int:
     return 0
 
 
+def _read_ted_inventory(path: Path) -> dict[str, object]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise TedNoticeError("could not read TED inventory: %s" % path.name) from exc
+    except json.JSONDecodeError as exc:
+        raise TedNoticeError("invalid TED inventory JSON: %s" % path.name) from exc
+    if not isinstance(payload, dict):
+        raise TedNoticeError("TED inventory must contain a JSON object: %s" % path.name)
+    return payload
+
+
 def _run_ted_notice(args: argparse.Namespace) -> int:
     try:
         output_path = _resolve_output_path(cast(Path, args.out))
@@ -1625,6 +1667,16 @@ def _run_ted_notice(args: argparse.Namespace) -> int:
                 output_path,
                 policy_path=cast(Path | None, args.policy),
             )
+        elif args.ted_notice_command == "candidates":
+            inventory = _read_ted_inventory(cast(Path, args.inventory))
+            source_input = cast(Path | None, args.input)
+            source_manifest = cast(Path | None, args.manifest)
+            if (source_input is None) != (source_manifest is None):
+                raise TedNoticeError("ted-notice candidates needs both --input and --manifest")
+            if source_input is not None and source_manifest is not None:
+                assert_inventory_matches_source(source_input, source_manifest, inventory)
+            document = build_notice_candidates_document(inventory)
+            _write_json(output_path, document)
         else:
             raise TedNoticeError("unknown ted-notice command: %s" % args.ted_notice_command)
     except (ReviewApplyError, TedNoticeError) as exc:
