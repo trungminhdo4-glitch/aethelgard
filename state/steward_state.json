@@ -7,11 +7,11 @@
     "authority_reference": "owner steward prompts 2026-09-09; switch only on proven trigger"
   },
   "mission": "Make Aethelgard useful to real organisations that need auditable NIS2/compliance evidence and decision support.",
-  "current_bottleneck": "TED reviewer decisions are captured machine-readably, but no downstream pilot consumer is proven; the decision receipt has no path into pilot work yet.",
+  "current_bottleneck": "No proven downstream pilot consumer exists for the TED decision receipt, and no real-user gate is open; further product building without user signal risks over-engineering.",
   "active_hypothesis": {
-    "statement": "Existing pilot machinery can consume a bounded procurement decision context without fabricating supplier or NIS2 evidence.",
-    "falsifier": "Every existing pilot input contract requires facts not justified by the TED evidence and decision receipt.",
-    "expected_observable": "One existing pilot input accepts the receipt reference as optional context with provenance intact."
+    "statement": "The two langfuse-python #1826 P1 shutdown findings are deterministically reproducible and fixable within the admission-guard scope without history rewrite.",
+    "falsifier": "Reproducers fail to trigger either finding, the minimal fix exceeds the admission-guard scope, or landing requires force-push without owner authorization.",
+    "expected_observable": "An OSS write lease on langfuse-python yields green deterministic race reproducers plus a merge-updated branch."
   },
   "product_claims": [
     {
@@ -71,27 +71,23 @@
     "is_proven": false
   },
   "last_closure": {
-    "intervention": "Reviewer decision receipt for exactly one TED handoff draft (ted_decision.py plus ted-notice record-decision CLI).",
-    "verdict": "DECISION_CAPTURE_LOCALLY_PROVEN",
+    "intervention": "Read-only pilot-consumer compatibility trace of the TED decision receipt over answer-vault, review CSV, questionnaire, evidence store, supplier profile, trust bundle and pilot slice (no code written).",
+    "verdict": "PILOT_CONSUMER_INCOMPATIBLE_HYPOTHESIS_FALSIFIED",
     "evidence_refs": [
       {
         "ref": "file:src/aethelgard/ted_decision.py",
-        "source": "test_receipt"
+        "source": "agent_inference"
       },
       {
-        "ref": "file:tests/test_ted_decision.py",
-        "source": "test_receipt"
-      },
-      {
-        "ref": "commit:8bd4e31",
-        "source": "git_state"
+        "ref": "file:src/aethelgard/pilot_product.py",
+        "source": "agent_inference"
       }
     ]
   },
   "next_frontier": {
-    "hypothesis": "A read-only pilot-consumer compatibility test shows one existing pilot input accepting the decision receipt as bounded procurement context.",
-    "falsifier": "Every existing pilot input contract requires supplier or NIS2 facts the receipt does not possess.",
-    "expected_value": "Zero manual transcription of supported procurement facts; unsupported fields stay unresolved with provenance intact.",
+    "hypothesis": "Acquiring a temporary OSS write lease on langfuse-python proves both P1 shutdown findings with deterministic reproducers and lands a bounded fix.",
+    "falsifier": "Reproducers fail to trigger, the fix broadens shutdown architecture, or landing needs unauthorized history rewrite.",
+    "expected_value": "Confirmed concurrency fix upstream plus linkage that #1826 already resolves the #1799 hang symptom.",
     "owner_gate": "none"
   },
   "parked_owner_gates": [
