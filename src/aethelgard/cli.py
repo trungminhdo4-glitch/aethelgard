@@ -110,6 +110,7 @@ from aethelgard.supplier_profile import (
 )
 from aethelgard.supplier_risk import SUPPLIER_RISK_JSON_NAME, SupplierRiskError, run_supplier_risk
 from aethelgard.ted_candidate import build_notice_candidates_document
+from aethelgard.ted_handoff import build_ted_handoff_draft
 from aethelgard.ted_notice import (
     TedNoticeError,
     assert_inventory_matches_source,
@@ -700,6 +701,39 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional saved TED export to re-verify the inventory against.",
     )
     ted_notice_queue_parser.add_argument(
+        "--manifest",
+        required=False,
+        type=Path,
+        default=None,
+        help="Retrieval manifest matching --input (required with --input).",
+    )
+    ted_notice_handoff_parser = ted_notice_subparsers.add_parser(
+        "handoff",
+        help="Draft one bounded reviewer decision for a review_now TED candidate.",
+    )
+    ted_notice_handoff_parser.add_argument(
+        "--inventory", required=True, type=Path, help="Stored TED notice inventory JSON file."
+    )
+    ted_notice_handoff_parser.add_argument(
+        "--queue", required=True, type=Path, help="Stored TED review queue JSON file."
+    )
+    ted_notice_handoff_parser.add_argument(
+        "--candidate", required=True, type=str, help="Candidate ID from the review queue."
+    )
+    ted_notice_handoff_parser.add_argument(
+        "--out",
+        required=True,
+        type=Path,
+        help="Output TED handoff draft JSON file.",
+    )
+    ted_notice_handoff_parser.add_argument(
+        "--input",
+        required=False,
+        type=Path,
+        default=None,
+        help="Optional saved TED export to re-verify the inventory against.",
+    )
+    ted_notice_handoff_parser.add_argument(
         "--manifest",
         required=False,
         type=Path,
@@ -1714,6 +1748,17 @@ def _run_ted_notice(args: argparse.Namespace) -> int:
             if source_input is not None and source_manifest is not None:
                 assert_inventory_matches_source(source_input, source_manifest, inventory)
             document = build_ted_review_queue(inventory)
+            _write_json(output_path, document)
+        elif args.ted_notice_command == "handoff":
+            inventory = _read_ted_inventory(cast(Path, args.inventory))
+            source_input = cast(Path | None, args.input)
+            source_manifest = cast(Path | None, args.manifest)
+            if (source_input is None) != (source_manifest is None):
+                raise TedNoticeError("ted-notice handoff needs both --input and --manifest")
+            if source_input is not None and source_manifest is not None:
+                assert_inventory_matches_source(source_input, source_manifest, inventory)
+            queue = _read_ted_inventory(cast(Path, args.queue))
+            document = build_ted_handoff_draft(inventory, queue, str(args.candidate))
             _write_json(output_path, document)
         else:
             raise TedNoticeError("unknown ted-notice command: %s" % args.ted_notice_command)
