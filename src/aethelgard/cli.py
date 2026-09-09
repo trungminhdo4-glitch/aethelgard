@@ -118,6 +118,7 @@ from aethelgard.supplier_profile import (
 )
 from aethelgard.supplier_risk import SUPPLIER_RISK_JSON_NAME, SupplierRiskError, run_supplier_risk
 from aethelgard.ted_candidate import build_notice_candidates_document
+from aethelgard.ted_decision import record_reviewer_decision
 from aethelgard.ted_handoff import build_ted_handoff_draft
 from aethelgard.ted_notice import (
     TedNoticeError,
@@ -747,6 +748,31 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Retrieval manifest matching --input (required with --input).",
+    )
+    ted_notice_decision_parser = ted_notice_subparsers.add_parser(
+        "record-decision",
+        help="Record one reviewer decision on a TED handoff draft as a receipt.",
+    )
+    ted_notice_decision_parser.add_argument(
+        "--draft", required=True, type=Path, help="Stored TED handoff draft JSON file."
+    )
+    ted_notice_decision_parser.add_argument(
+        "--decision",
+        required=True,
+        type=str,
+        help="One of the draft's allowed reviewer decisions.",
+    )
+    ted_notice_decision_parser.add_argument(
+        "--decided-by", required=True, type=str, help="Human reviewer identity."
+    )
+    ted_notice_decision_parser.add_argument(
+        "--note", required=False, type=str, default=None, help="Optional reviewer note."
+    )
+    ted_notice_decision_parser.add_argument(
+        "--out",
+        required=True,
+        type=Path,
+        help="Output TED reviewer decision receipt JSON file.",
     )
 
     benchmark_parser = subparsers.add_parser(
@@ -1747,6 +1773,29 @@ def _read_ted_inventory(path: Path) -> dict[str, object]:
     return payload
 
 
+def _build_ted_draft_command(args: argparse.Namespace) -> dict[str, object]:
+    command = str(args.ted_notice_command)
+    if command == "handoff":
+        inventory = _read_ted_inventory(cast(Path, args.inventory))
+        source_input = cast(Path | None, args.input)
+        source_manifest = cast(Path | None, args.manifest)
+        if (source_input is None) != (source_manifest is None):
+            raise TedNoticeError("ted-notice handoff needs both --input and --manifest")
+        if source_input is not None and source_manifest is not None:
+            assert_inventory_matches_source(source_input, source_manifest, inventory)
+        queue = _read_ted_inventory(cast(Path, args.queue))
+        return build_ted_handoff_draft(inventory, queue, str(args.candidate))
+    if command == "record-decision":
+        draft = _read_ted_inventory(cast(Path, args.draft))
+        return record_reviewer_decision(
+            draft,
+            str(args.decision),
+            str(args.decided_by),
+            note=cast(str | None, args.note),
+        )
+    raise TedNoticeError("unknown ted-notice command: %s" % command)
+
+
 def _run_ted_notice(args: argparse.Namespace) -> int:
     try:
         output_path = _resolve_output_path(cast(Path, args.out))
@@ -1777,17 +1826,8 @@ def _run_ted_notice(args: argparse.Namespace) -> int:
                 assert_inventory_matches_source(source_input, source_manifest, inventory)
             document = build_ted_review_queue(inventory)
             _write_json(output_path, document)
-        elif args.ted_notice_command == "handoff":
-            inventory = _read_ted_inventory(cast(Path, args.inventory))
-            source_input = cast(Path | None, args.input)
-            source_manifest = cast(Path | None, args.manifest)
-            if (source_input is None) != (source_manifest is None):
-                raise TedNoticeError("ted-notice handoff needs both --input and --manifest")
-            if source_input is not None and source_manifest is not None:
-                assert_inventory_matches_source(source_input, source_manifest, inventory)
-            queue = _read_ted_inventory(cast(Path, args.queue))
-            document = build_ted_handoff_draft(inventory, queue, str(args.candidate))
-            _write_json(output_path, document)
+        elif args.ted_notice_command in ("handoff", "record-decision"):
+            _write_json(output_path, _build_ted_draft_command(args))
         else:
             raise TedNoticeError("unknown ted-notice command: %s" % args.ted_notice_command)
     except (ReviewApplyError, TedNoticeError) as exc:
