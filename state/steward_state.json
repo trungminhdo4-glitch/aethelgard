@@ -7,11 +7,11 @@
     "authority_reference": "owner steward prompts 2026-09-09; switch only on proven trigger"
   },
   "mission": "Make Aethelgard useful to real organisations that need auditable NIS2/compliance evidence and decision support.",
-  "current_bottleneck": "No proven downstream pilot consumer exists for the TED decision receipt, and no real-user gate is open; further product building without user signal risks over-engineering.",
+  "current_bottleneck": "System is technically capable (full TED CLI chain proven composable live); missing exactly one real external reviewer signal. Next step is owner outreach, not engineering.",
   "active_hypothesis": {
-    "statement": "The two langfuse-python #1826 P1 shutdown findings are deterministically reproducible and fixable within the admission-guard scope without history rewrite.",
-    "falsifier": "Reproducers fail to trigger either finding, the minimal fix exceeds the admission-guard scope, or landing requires force-push without owner authorization.",
-    "expected_observable": "An OSS write lease on langfuse-python yields green deterministic race reproducers plus a merge-updated branch."
+    "statement": "One manual owner outreach with the existing TED handoff artifact (or pilot-product demo bundle) produces a falsifiable real-user signal within a bounded experiment.",
+    "falsifier": "No interpretable response after the defined outreach experiment, or the reviewer cannot act on the artifact without new engineering.",
+    "expected_observable": "Owner runs one bounded outreach per the experiment packet; reviewer response (or explicit non-response) is recorded as evidence."
   },
   "product_claims": [
     {
@@ -71,24 +71,28 @@
     "is_proven": false
   },
   "last_closure": {
-    "intervention": "Read-only pilot-consumer compatibility trace of the TED decision receipt over answer-vault, review CSV, questionnaire, evidence store, supplier profile, trust bundle and pilot slice (no code written).",
-    "verdict": "PILOT_CONSUMER_INCOMPATIBLE_HYPOTHESIS_FALSIFIED",
+    "intervention": "OSS interrupt closed locally (langfuse #1826: merge beb74a32 + P1 fixes 93b65e2e, no push, awaiting owner push gate) and full TED CLI chain smoked live (ingest->candidates->review-queue->handoff->record-decision on fixture-shaped export; fail-closed behaviors observed; scratch removed, tree clean).",
+    "verdict": "OSS_INTERRUPT_CLOSED_LOCALLY__USER_PATH_PROVEN_COMPOSABLE",
     "evidence_refs": [
+      {
+        "ref": "file:src/aethelgard/ted_handoff.py",
+        "source": "agent_inference"
+      },
       {
         "ref": "file:src/aethelgard/ted_decision.py",
         "source": "agent_inference"
       },
       {
-        "ref": "file:src/aethelgard/pilot_product.py",
-        "source": "agent_inference"
+        "ref": "commit:a590ad1",
+        "source": "git_state"
       }
     ]
   },
   "next_frontier": {
-    "hypothesis": "Acquiring a temporary OSS write lease on langfuse-python proves both P1 shutdown findings with deterministic reproducers and lands a bounded fix.",
-    "falsifier": "Reproducers fail to trigger, the fix broadens shutdown architecture, or landing needs unauthorized history rewrite.",
-    "expected_value": "Confirmed concurrency fix upstream plus linkage that #1826 already resolves the #1799 hang symptom.",
-    "owner_gate": "none"
+    "hypothesis": "One manual owner outreach with the existing TED handoff artifact (or pilot-product demo bundle) produces a falsifiable real-user signal.",
+    "falsifier": "No interpretable response after the defined outreach experiment, or the reviewer cannot act on the artifact without new engineering.",
+    "expected_value": "First real-user evidence for or against the product thesis; stops speculative building in either outcome.",
+    "owner_gate": "outreach-send"
   },
   "parked_owner_gates": [
     {
@@ -123,7 +127,7 @@
     }
   ],
   "source_revision": {
-    "git_head": "8bd4e31ac84f03d7664695b4ff51d0ee8799b004",
-    "predecessor_git_head": "a4366f14b1352808f2987f710d31864d47c27ce6"
+    "git_head": "a590ad1db5013e79a3c4e210eefa35ba5dae8978",
+    "predecessor_git_head": "8bd4e31ac84f03d7664695b4ff51d0ee8799b004"
   }
 }
