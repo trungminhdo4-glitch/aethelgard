@@ -7,11 +7,11 @@
     "authority_reference": "owner steward prompts 2026-09-09; switch only on proven trigger"
   },
   "mission": "Make Aethelgard useful to real organisations that need auditable NIS2/compliance evidence and decision support.",
-  "current_bottleneck": "Reviewer decisions on TED candidates have no machine-readable log and no path into the pilot workspace; the handoff draft ends at an unfilled decision.",
+  "current_bottleneck": "TED reviewer decisions are captured machine-readably, but no downstream pilot consumer is proven; the decision receipt has no path into pilot work yet.",
   "active_hypothesis": {
-    "statement": "A small project-local steward state lets a fresh session reconcile the product delta instead of reconstructing mission, bottleneck, hypothesis and frontier from prose and history.",
-    "falsifier": "Three steward sessions still open the same historical reports and prose files before productive work.",
-    "expected_observable": "Sessions boot with DELTA_RECONCILIATION: one state load plus live HEAD and evidence spot checks."
+    "statement": "Existing pilot machinery can consume a bounded procurement decision context without fabricating supplier or NIS2 evidence.",
+    "falsifier": "Every existing pilot input contract requires facts not justified by the TED evidence and decision receipt.",
+    "expected_observable": "One existing pilot input accepts the receipt reference as optional context with provenance intact."
   },
   "product_claims": [
     {
@@ -39,6 +39,26 @@
       ]
     },
     {
+      "claim_id": "decision-capture-locally-proven",
+      "statement": "One reviewer decision on a TED handoff draft is captured as a separate machine-readable receipt with lineage preserved (local fixtures only).",
+      "status": "SUPPORTED_LOCAL",
+      "falsifier": "A reviewer decision must still be retyped or reinterpreted by hand before any downstream use.",
+      "evidence_refs": [
+        {
+          "ref": "file:src/aethelgard/ted_decision.py",
+          "source": "test_receipt"
+        },
+        {
+          "ref": "file:tests/test_ted_decision.py",
+          "source": "test_receipt"
+        },
+        {
+          "ref": "commit:8bd4e31",
+          "source": "git_state"
+        }
+      ]
+    },
+    {
       "claim_id": "user-value-proven",
       "statement": "Aethelgard delivers proven value to a real user or pilot.",
       "status": "HYPOTHESIS",
@@ -51,27 +71,27 @@
     "is_proven": false
   },
   "last_closure": {
-    "intervention": "Review-gated handoff draft for exactly one review_now TED candidate (ted_handoff.py plus ted-notice handoff CLI).",
-    "verdict": "HANDOFF_VALUE_LOCALLY_PROVEN",
+    "intervention": "Reviewer decision receipt for exactly one TED handoff draft (ted_decision.py plus ted-notice record-decision CLI).",
+    "verdict": "DECISION_CAPTURE_LOCALLY_PROVEN",
     "evidence_refs": [
       {
-        "ref": "file:src/aethelgard/ted_handoff.py",
+        "ref": "file:src/aethelgard/ted_decision.py",
         "source": "test_receipt"
       },
       {
-        "ref": "file:tests/test_ted_handoff.py",
+        "ref": "file:tests/test_ted_decision.py",
         "source": "test_receipt"
       },
       {
-        "ref": "commit:f66eecc",
+        "ref": "commit:8bd4e31",
         "source": "git_state"
       }
     ]
   },
   "next_frontier": {
-    "hypothesis": "Capturing the bounded reviewer decision into the pilot workspace removes the last manual transcription step before a pilot run.",
-    "falsifier": "The pilot flow cannot consume procurement context without inventing NIS2 evidence, or decisions stay out-of-band after one run.",
-    "expected_value": "One fewer manual transcription per candidate; reviewer path shrinks to open draft, decide, continue.",
+    "hypothesis": "A read-only pilot-consumer compatibility test shows one existing pilot input accepting the decision receipt as bounded procurement context.",
+    "falsifier": "Every existing pilot input contract requires supplier or NIS2 facts the receipt does not possess.",
+    "expected_value": "Zero manual transcription of supported procurement facts; unsupported fields stay unresolved with provenance intact.",
     "owner_gate": "none"
   },
   "parked_owner_gates": [
@@ -107,7 +127,7 @@
     }
   ],
   "source_revision": {
-    "git_head": "ecc6bcbd6a4ee59334704212e839d55495fe596d",
-    "predecessor_git_head": "f66eeccfccdf1a62d3b5deecf9dee6e4dc696047"
+    "git_head": "8bd4e31ac84f03d7664695b4ff51d0ee8799b004",
+    "predecessor_git_head": "a4366f14b1352808f2987f710d31864d47c27ce6"
   }
 }
