@@ -115,6 +115,7 @@ from aethelgard.ted_notice import (
     assert_inventory_matches_source,
     build_ted_notice_inventory,
 )
+from aethelgard.ted_review import build_ted_review_queue
 from aethelgard.triage import REPORT_JSON_NAME, run_eval, run_triage
 from aethelgard.trust_bundle import TrustBundleError, build_trust_bundle_preview
 
@@ -672,6 +673,33 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional saved TED export to re-verify the inventory against.",
     )
     ted_notice_candidates_parser.add_argument(
+        "--manifest",
+        required=False,
+        type=Path,
+        default=None,
+        help="Retrieval manifest matching --input (required with --input).",
+    )
+    ted_notice_queue_parser = ted_notice_subparsers.add_parser(
+        "review-queue",
+        help="Rank stored TED candidates into a deterministic review queue.",
+    )
+    ted_notice_queue_parser.add_argument(
+        "--inventory", required=True, type=Path, help="Stored TED notice inventory JSON file."
+    )
+    ted_notice_queue_parser.add_argument(
+        "--out",
+        required=True,
+        type=Path,
+        help="Output TED review queue JSON file.",
+    )
+    ted_notice_queue_parser.add_argument(
+        "--input",
+        required=False,
+        type=Path,
+        default=None,
+        help="Optional saved TED export to re-verify the inventory against.",
+    )
+    ted_notice_queue_parser.add_argument(
         "--manifest",
         required=False,
         type=Path,
@@ -1676,6 +1704,16 @@ def _run_ted_notice(args: argparse.Namespace) -> int:
             if source_input is not None and source_manifest is not None:
                 assert_inventory_matches_source(source_input, source_manifest, inventory)
             document = build_notice_candidates_document(inventory)
+            _write_json(output_path, document)
+        elif args.ted_notice_command == "review-queue":
+            inventory = _read_ted_inventory(cast(Path, args.inventory))
+            source_input = cast(Path | None, args.input)
+            source_manifest = cast(Path | None, args.manifest)
+            if (source_input is None) != (source_manifest is None):
+                raise TedNoticeError("ted-notice review-queue needs both --input and --manifest")
+            if source_input is not None and source_manifest is not None:
+                assert_inventory_matches_source(source_input, source_manifest, inventory)
+            document = build_ted_review_queue(inventory)
             _write_json(output_path, document)
         else:
             raise TedNoticeError("unknown ted-notice command: %s" % args.ted_notice_command)
