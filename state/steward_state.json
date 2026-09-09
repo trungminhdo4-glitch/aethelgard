@@ -1,0 +1,113 @@
+{
+  "schema_version": "1.0",
+  "project_id": "aethelgard",
+  "lease": {
+    "primary_project": "aethelgard",
+    "status": "ACTIVE",
+    "authority_reference": "owner steward prompts 2026-09-09; switch only on proven trigger"
+  },
+  "mission": "Make Aethelgard useful to real organisations that need auditable NIS2/compliance evidence and decision support.",
+  "current_bottleneck": "Reviewer decisions on TED candidates have no machine-readable log and no path into the pilot workspace; the handoff draft ends at an unfilled decision.",
+  "active_hypothesis": {
+    "statement": "A small project-local steward state lets a fresh session reconcile the product delta instead of reconstructing mission, bottleneck, hypothesis and frontier from prose and history.",
+    "falsifier": "Three steward sessions still open the same historical reports and prose files before productive work.",
+    "expected_observable": "Sessions boot with DELTA_RECONCILIATION: one state load plus live HEAD and evidence spot checks."
+  },
+  "product_claims": [
+    {
+      "claim_id": "handoff-locally-proven",
+      "statement": "The TED handoff draft compresses reviewer interpretation burden with evidence lineage preserved (local fixtures only).",
+      "status": "SUPPORTED_LOCAL",
+      "falsifier": "A reviewer still opens inventory, candidates and queue files to understand one actionable candidate.",
+      "evidence_refs": [
+        {
+          "ref": "file:src/aethelgard/ted_handoff.py",
+          "source": "test_receipt"
+        },
+        {
+          "ref": "file:tests/test_ted_handoff.py",
+          "source": "test_receipt"
+        },
+        {
+          "ref": "commit:f66eecc",
+          "source": "git_state"
+        },
+        {
+          "ref": "doc:AGENT_LOG.md",
+          "source": "agent_inference"
+        }
+      ]
+    },
+    {
+      "claim_id": "user-value-proven",
+      "statement": "Aethelgard delivers proven value to a real user or pilot.",
+      "status": "HYPOTHESIS",
+      "falsifier": "No pilot signal after three design-partner runs, or the product assumption is falsified by customer evidence.",
+      "evidence_refs": []
+    }
+  ],
+  "current_user_value_state": {
+    "claim_id": "user-value-proven",
+    "is_proven": false
+  },
+  "last_closure": {
+    "intervention": "Review-gated handoff draft for exactly one review_now TED candidate (ted_handoff.py plus ted-notice handoff CLI).",
+    "verdict": "HANDOFF_VALUE_LOCALLY_PROVEN",
+    "evidence_refs": [
+      {
+        "ref": "file:src/aethelgard/ted_handoff.py",
+        "source": "test_receipt"
+      },
+      {
+        "ref": "file:tests/test_ted_handoff.py",
+        "source": "test_receipt"
+      },
+      {
+        "ref": "commit:f66eecc",
+        "source": "git_state"
+      }
+    ]
+  },
+  "next_frontier": {
+    "hypothesis": "Capturing the bounded reviewer decision into the pilot workspace removes the last manual transcription step before a pilot run.",
+    "falsifier": "The pilot flow cannot consume procurement context without inventing NIS2 evidence, or decisions stay out-of-band after one run.",
+    "expected_value": "One fewer manual transcription per candidate; reviewer path shrinks to open draft, decide, continue.",
+    "owner_gate": "none"
+  },
+  "parked_owner_gates": [
+    {
+      "gate": "push",
+      "status": "NOT_GRANTED",
+      "authority": "owner"
+    },
+    {
+      "gate": "merge",
+      "status": "NOT_GRANTED",
+      "authority": "owner"
+    },
+    {
+      "gate": "outreach-send",
+      "status": "NOT_GRANTED",
+      "authority": "owner"
+    },
+    {
+      "gate": "pricing-commitment",
+      "status": "NOT_GRANTED",
+      "authority": "owner"
+    },
+    {
+      "gate": "live-scraping",
+      "status": "NOT_GRANTED",
+      "authority": "owner"
+    },
+    {
+      "gate": "production-deployment",
+      "status": "NOT_GRANTED",
+      "authority": "owner"
+    }
+  ],
+  "source_revision": {
+    "git_head": "f66eeccfccdf1a62d3b5deecf9dee6e4dc696047",
+    "predecessor_git_head": "cddf1c7cb837b221639e623773c1799dc908673a"
+  }
+}

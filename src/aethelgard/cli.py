@@ -37,6 +37,7 @@ from aethelgard.diagnostics import (
 from aethelgard.document_ingest import DocumentIngestError, run_document_ingest
 from aethelgard.errors import (
     EXIT_C_SCRM_ERROR,
+    EXIT_CONFIG_ERROR,
     EXIT_DELIVERY_PROFILE_ERROR,
     EXIT_ML_ERROR,
     EXIT_PILOT_PRODUCT_ERROR,
@@ -103,6 +104,13 @@ from aethelgard.sbom import (
     SbomError,
     build_sbom_findings_report,
     build_sbom_inventory,
+)
+from aethelgard.steward_state import (
+    StewardStateError,
+    load_steward_state,
+    read_live_head,
+    render_steward_summary,
+    validate_steward_state,
 )
 from aethelgard.supplier_profile import (
     SupplierProfileContractError,
@@ -914,6 +922,24 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Actually delete known generated outputs in the workspace.",
     )
+    steward_state_parser = subparsers.add_parser(
+        "steward-state",
+        help="Show the project-local product steward state for session boot.",
+    )
+    steward_state_subparsers = steward_state_parser.add_subparsers(
+        dest="steward_state_command", required=True
+    )
+    steward_state_show_parser = steward_state_subparsers.add_parser(
+        "show",
+        help="Validate the steward state against live git HEAD and print it.",
+    )
+    steward_state_show_parser.add_argument(
+        "--state",
+        required=False,
+        type=Path,
+        default=Path("state") / "steward_state.json",
+        help="Steward state JSON file (default: state/steward_state.json).",
+    )
 
     ml_parser = subparsers.add_parser(
         "ml",
@@ -1151,6 +1177,7 @@ def main(argv: list[str] | None = None) -> int:
         "doctor",
         "support-bundle",
         "workspace",
+        "steward-state",
         "ml",
     }:
         exit_code = _run_local_workflow(args)
@@ -1177,6 +1204,7 @@ def _run_local_workflow(args: argparse.Namespace) -> int:
         "doctor": _run_doctor,
         "support-bundle": _run_support_bundle,
         "workspace": _run_workspace,
+        "steward-state": _run_steward_state,
         "ml": _run_ml,
     }
     handler = handlers.get(str(args.command))
@@ -1918,6 +1946,27 @@ def _run_workspace(args: argparse.Namespace) -> int:
     except PilotProductError as exc:
         print("workspace %s failed: %s" % (args.workspace_command, exc), file=sys.stderr)
         return PILOT_PRODUCT_ERROR_EXIT_CODE
+    return 0
+
+
+def _run_steward_state(args: argparse.Namespace) -> int:
+    try:
+        command = str(args.steward_state_command)
+        if command != "show":
+            raise StewardStateError("unknown steward-state command: %s" % command)
+        state_path = cast(Path, args.state)
+        if not state_path.is_absolute():
+            state_path = _PROJECT_ROOT / state_path
+        state = load_steward_state(state_path)
+        report = validate_steward_state(
+            state,
+            project_root=_PROJECT_ROOT,
+            live_head=read_live_head(_PROJECT_ROOT),
+        )
+        print(render_steward_summary(state, report))
+    except StewardStateError as exc:
+        print("steward-state show failed: %s" % exc, file=sys.stderr)
+        return EXIT_CONFIG_ERROR
     return 0
 
 
