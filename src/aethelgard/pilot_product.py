@@ -198,6 +198,19 @@ def _truncated_documents(ingest_report: Mapping[str, object]) -> tuple[str, ...]
     return tuple(item for item in flagged if item)
 
 
+def _skipped_document_counts(ingest_report: Mapping[str, object]) -> str:
+    """Summarize non-parsed documents (unsupported/OCR/parse-error) for the notice."""
+    inventory = cast(Mapping[str, object], ingest_report.get("inventory", {}))
+    counts = cast(Mapping[str, object], inventory.get("status_counts", {}))
+    parts = []
+    for status in ("unsupported", "ocr_required", "parse_error"):
+        raw_count = counts.get(status, 0)
+        count = raw_count if isinstance(raw_count, int) else 0
+        if count > 0:
+            parts.append("%d %s" % (count, status.replace("_", " ")))
+    return ", ".join(parts)
+
+
 def build_pilot_product_readiness_report(
     output_path: Path,
     ingest_report: Mapping[str, object],
@@ -379,7 +392,6 @@ def render_coverage_report_markdown(
             "- `covered` means evidence candidate coverage for review, not compliance.",
             "- Draft answers are not final unless they reuse a reviewed Answer Vault entry.",
             "- OCR is not performed; images are flagged for a human/OCR step.",
-            "- Truncated documents were read partially; evidence beyond the cap was not reviewed.",
         ]
     )
     return "\n".join(lines) + "\n"
@@ -389,7 +401,13 @@ def _render_truncation_notice(ingest_report: Mapping[str, object]) -> str:
     """Render a one-paragraph truncation notice for the shareable coverage report."""
     truncated_documents = _truncated_documents(ingest_report)
     if not truncated_documents:
-        return "- All parsed documents were ingested without truncation."
+        skipped = _skipped_document_counts(ingest_report)
+        if not skipped:
+            return "- All parsed documents were ingested without truncation."
+        return (
+            "- NOTE: %s were not parsed into evidence; completeness applies "
+            "to parsed documents only." % skipped
+        )
     names = ", ".join("`%s`" % _escape_markdown(name) for name in truncated_documents)
     return (
         "- WARNING: evidence may be incomplete — %d document(s) hit an ingest cap "

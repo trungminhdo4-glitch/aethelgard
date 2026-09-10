@@ -211,3 +211,51 @@ def test_answer_vault_cli_rejects_db_outside_current_project(
 
     assert exit_code == PILOT_PRODUCT_ERROR_EXIT_CODE
     assert not outside_db.exists()
+
+
+def test_questionnaire_draft_preserves_empty_source_case_id(tmp_path: Path) -> None:
+    db_path = tmp_path / "vault.sqlite"
+    answers_path = tmp_path / "answers.json"
+    questions_path = tmp_path / "questions.csv"
+    answers_path.write_text(
+        json.dumps(
+            {
+                "answers": [
+                    {
+                        "question_cluster": "backup",
+                        "canonical_question": "How are backups created and protected?",
+                        "answer_de": "Backups are reviewed and restore evidence is retained.",
+                        "answer_en": "",
+                        "evidence_refs": ["EV-BACKUP-1"],
+                        "review_status": "reviewed",
+                        "reviewer": "Synthetic Reviewer",
+                        "reviewed_at": "2026-06-30",
+                        "valid_until": "2027-06-30",
+                        "confidence": 0.91,
+                        "source_case_id": "",
+                    }
+                ]
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    questions_path.write_text(
+        "question_id,question\nQ1,How are backups created and protected?\n",
+        encoding="utf-8",
+    )
+    init_answer_vault(db_path, client_id="demo-client")
+    import_answer_library_json(db_path, answers_path, client_id="demo-client")
+
+    report = build_questionnaire_draft(
+        db_path,
+        questions_path,
+        _evidence_map(),
+        tmp_path / "draft",
+        client_id="demo-client",
+        case_id="case999",
+    )
+    draft_answers = cast(list[dict[str, object]], report["draft_answers"])
+
+    assert draft_answers[0]["review_status"] == "reviewed"
+    assert draft_answers[0]["source_case_id"] == ""

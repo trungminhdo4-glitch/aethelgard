@@ -38,6 +38,16 @@ def test_marketing_claims_gate_blocks_forbidden_claim(tmp_path: Path) -> None:
     assert main([str(bad_file)]) == 1
 
 
+def test_marketing_claims_gate_blocks_english_overclaim(tmp_path: Path) -> None:
+    bad_file = tmp_path / "bad_en.md"
+    bad_file.write_text(
+        "Our tool is NIS-2 certified and guarantees NIS-2 conformity.",
+        encoding="utf-8",
+    )
+
+    assert main([str(bad_file)]) == 1
+
+
 def test_landing_page_uses_only_local_assets() -> None:
     html = (MARKETING_DIR / "landing" / "index.html").read_text(encoding="utf-8")
     css = (MARKETING_DIR / "landing" / "styles.css").read_text(encoding="utf-8")

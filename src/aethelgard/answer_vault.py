@@ -513,7 +513,7 @@ def _draft_one_question(
             "reused_reviewed_answer_from_answer_vault",
             "",
             str(answer["answer_id"]),
-            str(answer["source_case_id"] or case_id),
+            str(answer["source_case_id"] or ""),
         )
 
     matching_evidence = _matching_evidence(evidence_items, clusters)

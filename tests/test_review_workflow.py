@@ -520,3 +520,21 @@ def test_safe_review_csv_cell_escapes_formula_prefixes() -> None:
     assert safe_review_csv_cell("=1+1") == "'=1+1"
     assert safe_review_csv_cell(" +SUM(A1:A2)") == "' +SUM(A1:A2)"
     assert safe_review_csv_cell("reviewer-a") == "reviewer-a"
+
+
+def test_review_apply_preserves_untouched_prior_decisions() -> None:
+    from aethelgard.review import apply_review_rows
+
+    report: dict[str, object] = {
+        "per_document": [{"evidence": [{"finding_id": "F-1"}, {"finding_id": "F-2"}]}]
+    }
+    apply_review_rows(report, [{"finding_id": "F-1", "review_status": "accepted"}])
+    apply_review_rows(report, [{"finding_id": "F-2", "review_status": "rejected"}])
+    items = {
+        str(item["finding_id"]): item
+        for document in cast(list[dict[str, object]], report["per_document"])
+        for item in cast(list[dict[str, object]], document["evidence"])
+    }
+
+    assert items["F-1"]["review_status"] == "accepted"
+    assert items["F-2"]["review_status"] == "rejected"

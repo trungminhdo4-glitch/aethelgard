@@ -259,10 +259,10 @@ def _iter_document_findings(
 
 def _initialize_review_fields(findings: Sequence[dict[str, Any]]) -> None:
     for item in findings:
-        item["review_status"] = "open"
-        item["review_note"] = ""
-        item["reviewer"] = ""
-        item["reviewed_at"] = ""
+        item.setdefault("review_status", "open")
+        item.setdefault("review_note", "")
+        item.setdefault("reviewer", "")
+        item.setdefault("reviewed_at", "")
 
 
 def _normalize_review_status(

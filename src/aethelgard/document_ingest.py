@@ -910,7 +910,7 @@ def _process_document(
         text = _bounded_text(raw_text)
         if not text.strip():
             raise DocumentIngestError("parsed document contains no text")
-    except (OSError, UnicodeError, DocumentIngestError) as exc:
+    except (OSError, UnicodeError, DocumentIngestError, ValueError, csv.Error) as exc:
         document = _document_record(
             path=path,
             root=root,
@@ -1065,11 +1065,14 @@ def _parse_csv_document(path: Path) -> tuple[str, bool]:
                 continue
             if len(row) > MAX_CSV_CELLS:
                 truncated = True
-            bounded_cells = [
-                _truncate(cell.strip(), MAX_CELL_CHARS)
-                for cell in row[:MAX_CSV_CELLS]
-                if cell.strip()
-            ]
+            bounded_cells: list[str] = []
+            for cell in row[:MAX_CSV_CELLS]:
+                stripped = cell.strip()
+                if not stripped:
+                    continue
+                cut_cell, cell_cut = _truncate_with_flag(stripped, MAX_CELL_CHARS)
+                bounded_cells.append(cut_cell)
+                truncated = truncated or cell_cut
             if bounded_cells:
                 rows.append(" | ".join(bounded_cells))
     return "\n".join(rows), truncated
@@ -1086,17 +1089,22 @@ def _collect_json_scalars(value: object, scalars: list[str]) -> bool:
     if len(scalars) >= MAX_JSON_SCALARS:
         return True
     if isinstance(value, Mapping):
+        cell_cut = False
         for key in sorted(value, key=str):
             if len(scalars) >= MAX_JSON_SCALARS:
                 return True
-            scalars.append(_truncate(str(key), MAX_CELL_CHARS))
+            cut_key, key_cut = _truncate_with_flag(str(key), MAX_CELL_CHARS)
+            scalars.append(cut_key)
+            cell_cut = cell_cut or key_cut
             if _collect_json_scalars(value[key], scalars):
                 return True
-        return False
+        return cell_cut
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
         return any(_collect_json_scalars(item, scalars) for item in value)
     if value is not None:
-        scalars.append(_truncate(str(value), MAX_CELL_CHARS))
+        cut_value, value_cut = _truncate_with_flag(str(value), MAX_CELL_CHARS)
+        scalars.append(cut_value)
+        return value_cut
     return False
 
 
@@ -1206,6 +1214,13 @@ def _truncate(value: str, max_chars: int) -> str:
     if len(value) <= max_chars:
         return value
     return value[: max_chars - 3].rstrip() + "..."
+
+
+def _truncate_with_flag(value: str, max_chars: int) -> tuple[str, bool]:
+    """Truncate like _truncate and report whether content was cut."""
+    if len(value) <= max_chars:
+        return value, False
+    return _truncate(value, max_chars), True
 
 
 def _to_int(value: object) -> int:

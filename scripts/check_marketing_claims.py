@@ -35,6 +35,12 @@ FORBIDDEN_CLAIM_PATTERNS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     ("replaces_consulting", re.compile(r"(?i)\bersetzt\s+beratung\b")),
     ("fully_automatic_compliant", re.compile(r"(?i)\bvollautomatisch\s+compliant\b")),
     ("guarantees_compliance", re.compile(r"(?i)\bguarantees?\s+nis[-\s]?2\s+compliance\b")),
+    (
+        "compliance_guarantee_reversed",
+        re.compile(r"(?i)\bnis[-\s]?2\s+compliance\s+guarantee[sd]?\b"),
+    ),
+    ("conformity_guarantee", re.compile(r"(?i)\bguarantee[sd]?\s+nis[-\s]?2\s+conformity\b")),
+    ("certified", re.compile(r"(?i)\bcertified\b")),
     ("nis2_compliant", re.compile(r"(?i)\bnis[-\s]?2\s+compliant\b")),
 )
 EMAIL_PATTERN: Final[re.Pattern[str]] = re.compile(

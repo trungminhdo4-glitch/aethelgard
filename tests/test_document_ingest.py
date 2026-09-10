@@ -293,3 +293,50 @@ def test_document_ingest_pdf_within_page_cap_not_truncated(tmp_path: Path) -> No
     assert len(documents) == 1
     assert documents[0]["status"] == "parsed"
     assert documents[0]["truncated"] is False
+
+
+def _inventory_documents(report: dict[str, object]) -> list[dict[str, object]]:
+    return cast(
+        list[dict[str, object]],
+        cast(dict[str, object], report["inventory"])["documents"],
+    )
+
+
+def test_corrupt_json_yields_parse_error_not_crash(tmp_path: Path) -> None:
+    input_dir = tmp_path / "docs"
+    input_dir.mkdir()
+    (input_dir / "a.txt").write_text("Access control is documented.", encoding="utf-8")
+    (input_dir / "b.json").write_text("{ not json", encoding="utf-8")
+
+    report = run_document_ingest(input_dir)
+    by_name = {str(doc["source_path"]): doc for doc in _inventory_documents(report)}
+
+    assert by_name["a.txt"]["status"] == "parsed"
+    assert by_name["b.json"]["status"] == "parse_error"
+
+
+def test_csv_long_cell_sets_truncated(tmp_path: Path) -> None:
+    input_dir = tmp_path / "docs"
+    input_dir.mkdir()
+    (input_dir / "long.csv").write_text("h1,h2\n%s,y\n" % ("x" * 300), encoding="utf-8")
+    (input_dir / "exact.csv").write_text("h1\ny\n", encoding="utf-8")
+
+    report = run_document_ingest(input_dir)
+    by_name = {str(doc["source_path"]): doc for doc in _inventory_documents(report)}
+
+    assert by_name["long.csv"]["status"] == "parsed"
+    assert by_name["long.csv"]["truncated"] is True
+    assert by_name["exact.csv"]["truncated"] is False
+
+
+def test_json_long_scalar_sets_truncated(tmp_path: Path) -> None:
+    input_dir = tmp_path / "docs"
+    input_dir.mkdir()
+    (input_dir / "long.json").write_text(json.dumps({"k": "x" * 300}), encoding="utf-8")
+
+    report = run_document_ingest(input_dir)
+    documents = _inventory_documents(report)
+
+    assert len(documents) == 1
+    assert documents[0]["status"] == "parsed"
+    assert documents[0]["truncated"] is True

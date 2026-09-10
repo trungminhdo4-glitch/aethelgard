@@ -238,6 +238,24 @@ def test_coverage_report_confirms_clean_ingest_without_truncation() -> None:
 
     assert "without truncation" in rendered
     assert "WARNING" not in rendered
+    assert "read partially" not in rendered
+
+
+def test_coverage_report_notes_unparsed_documents() -> None:
+    from aethelgard.pilot_product import render_coverage_report_markdown
+
+    ingest_report = _synthetic_ingest_report([_parsed_document("notes.md", truncated=False)])
+    typed_inventory = cast(dict[str, object], ingest_report["inventory"])
+    typed_inventory["status_counts"] = {
+        "parsed": 1,
+        "unsupported": 0,
+        "ocr_required": 2,
+        "parse_error": 0,
+    }
+    rendered = render_coverage_report_markdown(ingest_report, _synthetic_draft_report())
+
+    assert "without truncation" not in rendered
+    assert "2 ocr required" in rendered
 
 
 def test_pilot_slice_surfaces_csv_row_cap_truncation_end_to_end(tmp_path: Path) -> None:

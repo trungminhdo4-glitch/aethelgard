@@ -419,9 +419,11 @@ def build_redacted_document_inventory(workspace: Path | str) -> dict[str, object
         workspace_path / "documents" if (workspace_path / "documents").is_dir() else workspace_path
     )
     documents: list[dict[str, object]] = []
+    capped = False
     if documents_root.exists():
         for path in sorted(documents_root.rglob("*"), key=lambda item: item.as_posix().casefold()):
             if len(documents) >= MAX_INVENTORY_FILES:
+                capped = True
                 break
             if not path.is_file() or any(
                 part in _inventory_excluded_parts() for part in path.parts
@@ -442,7 +444,7 @@ def build_redacted_document_inventory(workspace: Path | str) -> dict[str, object
         "workspace": _project_label(workspace_path),
         "documents_root": _project_label(documents_root),
         "document_count": len(documents),
-        "truncated": len(documents) >= MAX_INVENTORY_FILES,
+        "truncated": capped,
         "documents": documents,
     }
 

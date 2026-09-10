@@ -113,3 +113,24 @@ def test_cli_help_includes_doctor_and_support_bundle() -> None:
 
     assert "doctor" in help_text
     assert "support-bundle" in help_text
+
+
+def test_redacted_inventory_cap_boundary(tmp_path: Path) -> None:
+    from aethelgard.diagnostics import (
+        MAX_INVENTORY_FILES,
+        build_redacted_document_inventory,
+    )
+
+    documents = tmp_path / "documents"
+    documents.mkdir()
+    for index in range(MAX_INVENTORY_FILES):
+        (documents / ("f%04d.txt" % index)).write_text("x", encoding="utf-8")
+
+    exact = build_redacted_document_inventory(tmp_path)
+    assert exact["document_count"] == MAX_INVENTORY_FILES
+    assert exact["truncated"] is False
+
+    (documents / "extra.txt").write_text("x", encoding="utf-8")
+    over = build_redacted_document_inventory(tmp_path)
+    assert over["document_count"] == MAX_INVENTORY_FILES
+    assert over["truncated"] is True

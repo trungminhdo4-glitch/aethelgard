@@ -33,3 +33,17 @@ def test_triage_cli_writes_reports(tmp_path: Path) -> None:
     assert "NIS2 Control Coverage" in markdown
     assert "Human review required" in markdown
     assert "does not provide legal advice" in markdown
+
+
+def test_triage_warns_about_skipped_unsupported_types(tmp_path: Path) -> None:
+    from aethelgard.triage import run_triage
+
+    input_dir = tmp_path / "docs"
+    input_dir.mkdir()
+    (input_dir / "policy.md").write_text("Access control is documented.", encoding="utf-8")
+    (input_dir / "annex.docx").write_text("attachment", encoding="utf-8")
+
+    report = run_triage(input_dir)["report"]
+
+    assert report["document_count"] == 1
+    assert any(".docx" in warning for warning in report["warnings"])

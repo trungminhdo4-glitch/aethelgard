@@ -369,6 +369,18 @@ def run_triage(input_path: Path | str, out_dir: Path | str | None = None) -> dic
     parsed_count = 0
 
     document_paths = iter_document_paths(input_root)
+    skipped_suffixes = sorted(
+        {
+            path.suffix.lower() or "<no-extension>"
+            for path in (input_root.rglob("*") if input_root.is_dir() else [input_root])
+            if path.is_file() and path.suffix.lower() not in SUPPORTED_DOCUMENT_SUFFIXES
+        }
+    )
+    if skipped_suffixes:
+        warnings.append(
+            "skipped unsupported file type(s); triage parses md/txt/pdf only: %s"
+            % ", ".join(skipped_suffixes)
+        )
     for document_path in document_paths:
         try:
             evidence_items = list(parser.parse_and_classify(document_path))
