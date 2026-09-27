@@ -515,7 +515,8 @@ Outputs:
 - `reports/eval/calibration_report.json`
 - `reports/eval/calibration_report.md`
 
-Current synthetic evaluation result:
+Current synthetic evaluation result (synthetic fixture benchmark only —
+fixtures were written for the tool, not sampled from the real world):
 
 - status: `PILOT_READY`
 - documents passed: 17/17
@@ -523,6 +524,18 @@ Current synthetic evaluation result:
 - category hit rate: 1.0
 - false positives: 0
 - false negatives: 0
+
+Public real-document evaluation v1 (separate measurement, 2026-09-27 —
+12 public BSI/ENISA/NIST/CISA/OWASP documents, frozen labels, unmodified
+system; see `docs/evaluation/public-real-docs-v1.md`):
+
+- status: `NOT_PILOT_READY`
+- documents passed: 3/12 (both negative cases correctly silent, zero false positives)
+- precision 1.00 / recall 0.23 / F1 0.375 over 26 expected category occurrences
+- page accuracy: `not_measured` (production path emits no page numbers)
+- dominant finding: real standards carry no per-paragraph owner/review-date
+  markers, so topic detection fires (1933 items) but promotion to strong
+  evidence (score >= 0.7 + >= 3 concrete features) almost never happens
 
 Customer-like synthetic pilot eval:
 
