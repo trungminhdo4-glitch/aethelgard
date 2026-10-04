@@ -129,6 +129,13 @@ class TestNormalizeText(unittest.TestCase):
     def test_trims_outer_whitespace(self) -> None:
         self.assertEqual(normalize_text("  hello world  "), "hello world")
 
+    def test_ascii_fast_path_skips_unicode_normalization(self) -> None:
+        with mock.patch(
+            "aethelgard.mvp1.document_parser.unicodedata.normalize",
+            side_effect=AssertionError("ASCII fast path should not normalize Unicode"),
+        ):
+            self.assertEqual(normalize_text("  ascii\ttext  "), "ascii\ttext")
+
     def test_applies_nfc_normalization(self) -> None:
         self.assertEqual(normalize_text("Cafe\u0301"), "Caf\u00e9")
 

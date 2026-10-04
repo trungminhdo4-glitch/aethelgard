@@ -192,6 +192,15 @@ def normalize_text(text: str) -> str:
     """
     if not text:
         return ""
+    # Most extracted text is plain ASCII. If none of the transformations can
+    # change it, avoid the Unicode normalization and regex passes per window.
+    if (
+        text.isascii()
+        and "\r" not in text
+        and "\x00" not in text
+        and "   " not in text
+    ):
+        return text.strip()
     normalized = unicodedata.normalize("NFC", text)
     normalized = normalized.encode("utf-8", errors="ignore").decode("utf-8", errors="ignore")
     normalized = normalized.replace("\r\n", "\n").replace("\r", "\n")
