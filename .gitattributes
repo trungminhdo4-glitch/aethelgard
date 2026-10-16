@@ -1,0 +1,9 @@
+# hash-pinned fixtures must stay byte-identical on every OS
+* text=auto eol=lf
+*.pdf binary
+*.png binary
+*.jpg binary
+*.xlsx binary
+*.docx binary
+*.zip binary
+*.whl binary
