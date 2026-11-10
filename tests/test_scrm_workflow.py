@@ -13,6 +13,7 @@ import pytest
 
 from aethelgard.cli import C_SCRM_ERROR_EXIT_CODE, REVIEW_CSV_COLUMNS, REVIEW_CSV_NAME, main
 from aethelgard.control_catalog import (
+    NIS2_CATALOG_FILE,
     ControlCatalog,
     ControlCatalogBundle,
     ControlCatalogError,
@@ -121,6 +122,15 @@ def test_cross_framework_mappings_reference_existing_controls() -> None:
     for mapping in bundle.cross_framework_map.mappings:
         assert mapping.source_control_id in known_controls
         assert set(mapping.maps_to).issubset(known_controls)
+
+
+def test_control_catalog_invalid_utf8_reports_catalog_error(tmp_path: Path) -> None:
+    path = tmp_path / NIS2_CATALOG_FILE
+    path.write_bytes(b"\xff")
+
+    with pytest.raises(ControlCatalogError, match="must be UTF-8") as error:
+        load_control_catalog_bundle(tmp_path)
+    assert path.name in str(error.value)
 
 
 def test_control_catalog_duplicate_control_ids_fail() -> None:

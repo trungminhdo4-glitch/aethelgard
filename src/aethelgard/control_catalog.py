@@ -261,6 +261,8 @@ def _read_json(path: Path) -> Mapping[str, object]:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except OSError as exc:
         raise ControlCatalogError("could not read control catalog file: %s" % path) from exc
+    except UnicodeDecodeError as exc:
+        raise ControlCatalogError("control catalog file must be UTF-8: %s" % path) from exc
     except json.JSONDecodeError as exc:
         raise ControlCatalogError("invalid JSON in control catalog file: %s" % path) from exc
     if not isinstance(payload, Mapping):
