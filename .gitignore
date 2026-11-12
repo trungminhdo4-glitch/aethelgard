@@ -49,3 +49,6 @@ shareable_redacted/
 *.swp
 *.bak
 !requirements-pilot.lock
+.safegit/audit.jsonl
+.safegit/receipts/
+.opencode/node_modules/
