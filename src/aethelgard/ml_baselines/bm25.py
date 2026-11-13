@@ -89,14 +89,22 @@ def _score_items(
 ) -> list[SearchResult]:
     if not items or not query_terms:
         return []
-    tokenized = [tokenize(item["text"]) for item in items]
-    lengths = [len(tokens) for tokens in tokenized]
-    average_length = sum(lengths) / len(lengths) if lengths else 0.0
-    document_frequency = _document_frequency(tokenized)
+    query_vocabulary = frozenset(query_terms)
+    document_frequency: Counter[str] = Counter()
+    matches: list[tuple[IndexItem, int, Counter[str]]] = []
+    total_length = 0
+    for item in items:
+        tokens = tokenize(item["text"])
+        length = len(tokens)
+        total_length += length
+        term_counts = Counter(term for term in tokens if term in query_vocabulary)
+        if term_counts:
+            document_frequency.update(term_counts.keys())
+            matches.append((item, length, term_counts))
+    average_length = total_length / len(items)
 
     scored: list[SearchResult] = []
-    for item, tokens, length in zip(items, tokenized, lengths, strict=True):
-        term_counts = Counter(tokens)
+    for item, length, term_counts in matches:
         score = 0.0
         reason_codes: list[str] = []
         for term in query_terms:
@@ -122,14 +130,6 @@ def _score_items(
                 }
             )
     return sorted(scored, key=lambda result: (-result["score"], result["item_id"]))[:top_k]
-
-
-def _document_frequency(tokenized: Sequence[Sequence[str]]) -> dict[str, int]:
-    counts: dict[str, int] = {}
-    for tokens in tokenized:
-        for term in set(tokens):
-            counts[term] = counts.get(term, 0) + 1
-    return counts
 
 
 def _bm25_term_score(
