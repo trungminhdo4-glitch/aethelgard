@@ -31,7 +31,7 @@ dev = [
   "pytest>=7.4",
   "pytest-cov>=7.1.0",
   "mypy>=1.7",
-  "ruff>=0.1.0",
+  "ruff>=0.17.5",
 ]
 pdf = [
   "pypdf==7.1.0",
@@ -40,7 +40,7 @@ all = [
   "pytest>=7.4",
   "pytest-cov>=7.1.0",
   "mypy>=1.7",
-  "ruff>=0.1.0",
+  "ruff>=0.17.5",
   "pypdf==7.1.0",
 ]
 
