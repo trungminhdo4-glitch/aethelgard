@@ -14,7 +14,11 @@ from typing import Final, Literal, cast
 from xml.etree import ElementTree
 
 from aethelgard.mvp1 import DocumentParserError
-from aethelgard.mvp1.pdf_handler import extract_pdf_text, is_pypdf_available
+from aethelgard.mvp1.pdf_handler import (
+    extract_pdf_text,
+    is_pypdf_available,
+    stream_pdf_indexed_pages,
+)
 from aethelgard.redaction_preflight import has_sensitive_markers, mask_sensitive_text
 
 DOCUMENT_INVENTORY_NAME: Final[str] = "document_inventory.json"
@@ -533,6 +537,16 @@ def parse_pdf_document(path: Path | str) -> str:
         raise DocumentIngestError("pdf parsing requires optional pypdf support")
     try:
         return extract_pdf_text(Path(path))
+    except DocumentParserError as exc:
+        raise DocumentIngestError("could not parse pdf document: %s" % Path(path).name) from exc
+
+
+def parse_pdf_document_pages(path: Path | str) -> tuple[tuple[int, str], ...]:
+    """Extract 1-based ``(page_number, text)`` pairs from a PDF, preserving page indices."""
+    if not is_pypdf_available():
+        raise DocumentIngestError("pdf parsing requires optional pypdf support")
+    try:
+        return tuple(stream_pdf_indexed_pages(Path(path)))
     except DocumentParserError as exc:
         raise DocumentIngestError("could not parse pdf document: %s" % Path(path).name) from exc
 

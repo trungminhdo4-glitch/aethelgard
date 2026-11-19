@@ -4,9 +4,10 @@
   third-party public document and no independently observed operational evidence.
 - All twenty expected cases are `provisional_internal_reference`; no NIS-2 or
   ISO 27001 professional has approved them.
-- PDF text can be parsed, but the current public-evidence production path does not
-  preserve reliable PDF page numbers. CSV/XLSX table-cell coordinates are likewise
-  not emitted. Page accuracy therefore reports `not_measured`.
+- PDF sources emit 1-based page numbers (`locator_basis="pdf_page_text"`), preserving
+  page indices across empty pages, and `page_accuracy` is measured whenever expected
+  cases declare `expected_page`. The committed ten-source v1 dataset contains no PDF
+  source (`expected_page = null`), and CSV/XLSX table-cell coordinates are not emitted.
 - The deterministic keyword rules are narrow. Long, noisy, multilingual, repeated,
   or adversarially phrased documents need a broader expert-labelled benchmark.
 - Multiple findings for the same source/control pair are rejected during benchmark

@@ -64,6 +64,7 @@ from aethelgard.mvp1.pdf_handler import (
     PdfParseError,
     extract_pdf_text,
     is_pypdf_available,
+    stream_pdf_indexed_pages,
     stream_pdf_pages,
 )
 from aethelgard.mvp1.schemas import ComplianceEvidence
@@ -124,6 +125,7 @@ __all__: list[str] = [
     # Parser (PDF)
     "extract_pdf_text",
     "is_pypdf_available",
+    "stream_pdf_indexed_pages",
     "stream_pdf_pages",
     # Streaming (grosse Dokumente)
     "DEFAULT_BLOCK_CHARS",
