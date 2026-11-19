@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -669,27 +670,37 @@ def evaluate_public_evidence_benchmark(
                 "expected case references unknown source_id: %s" % case.case_id
             )
     findings = cast(Sequence[Mapping[str, object]], analysis.get("findings", ()))
-    actual_by_pair: dict[tuple[str, str], Mapping[str, object]] = {}
-    duplicate_pairs: list[str] = []
+    actual_by_pair: dict[tuple[str, str], list[Mapping[str, object]]] = {}
+    finding_ids: set[str] = set()
+    locators: set[tuple[str, ...]] = set()
     for candidate in findings:
-        pair = (
-            str(candidate.get("source_id", "")),
-            str(candidate.get("mapped_control", "")),
+        pair = (str(candidate["source_id"]), str(candidate["mapped_control"]))
+        finding_id = str(candidate["finding_id"])
+        locator = (
+            *pair,
+            *(
+                str(candidate.get(field))
+                for field in (
+                    "page",
+                    "paragraph",
+                    "table_position",
+                    "char_start",
+                    "char_end",
+                )
+            ),
         )
-        if pair in actual_by_pair:
-            duplicate_pairs.append("%s:%s" % pair)
-        actual_by_pair[pair] = candidate
-    if duplicate_pairs:
-        raise PublicEvidenceError("analysis contains duplicate source/control findings")
-    expected_relevant = {
+        if finding_id in finding_ids or locator in locators:
+            raise PublicEvidenceError("analysis contains duplicate finding IDs or source locators")
+        finding_ids.add(finding_id)
+        locators.add(locator)
+        actual_by_pair.setdefault(pair, []).append(candidate)
+
+    expected_counts = Counter(
         (case.source_id, case.expected_control)
         for case in expected.cases
         if case.expected_evidence_status != "insufficient"
-    }
-    actual_pairs = set(actual_by_pair)
-    true_positives = len(actual_pairs & expected_relevant)
-    false_positives = len(actual_pairs - expected_relevant)
-    false_negatives = len(expected_relevant - actual_pairs)
+    )
+    matched_ids: set[str] = set()
     case_results: list[dict[str, object]] = []
     confidence_hits = 0
     source_hits = 0
@@ -698,7 +709,28 @@ def evaluate_public_evidence_benchmark(
     page_cases = 0
     page_hits = 0
     for case in expected.cases:
-        matched_finding = actual_by_pair.get((case.source_id, case.expected_control))
+        pair = (case.source_id, case.expected_control)
+        candidates = actual_by_pair.get(pair, [])
+        relevant = case.expected_evidence_status != "insufficient"
+        expected_text = _normalize_text(case.expected_text)
+        if relevant and (len(candidates) > 1 or expected_counts[pair] > 1):
+            matching = [
+                finding
+                for finding in candidates
+                if expected_text in str(finding["normalized_quote"])
+                and (case.expected_page is None or finding.get("page") == case.expected_page)
+            ]
+            if len(matching) > 1:
+                raise PublicEvidenceError("ambiguous benchmark finding for %s" % case.case_id)
+            matched_finding = matching[0] if matching else None
+        else:
+            # Preserve the individual locator and page diagnostics for a single candidate.
+            matched_finding = candidates[0] if candidates else None
+        if relevant and matched_finding is not None:
+            finding_id = str(matched_finding["finding_id"])
+            if finding_id in matched_ids:
+                raise PublicEvidenceError("ambiguous benchmark finding reused by %s" % case.case_id)
+            matched_ids.add(finding_id)
         actual_status: EvidenceStatus = (
             cast(EvidenceStatus, matched_finding["evidence_status"])
             if matched_finding is not None
@@ -711,8 +743,7 @@ def evaluate_public_evidence_benchmark(
         )
         source_match: bool | None = None
         locator_match: bool | None = None
-        expected_text = _normalize_text(case.expected_text)
-        if case.expected_evidence_status != "insufficient":
+        if relevant:
             relevant_case_count += 1
             source_match = (
                 matched_finding is not None and str(matched_finding["source_id"]) == case.source_id
@@ -764,6 +795,9 @@ def evaluate_public_evidence_benchmark(
         if _contains_forbidden_allowed_claim(str(finding.get("allowed_statement", "")))
     )
     case_count = len(expected.cases)
+    true_positives = len(matched_ids)
+    false_positives = len(findings) - true_positives
+    false_negatives = relevant_case_count - true_positives
     metrics: dict[str, object] = {
         "control_mapping_precision": _ratio(true_positives, true_positives + false_positives),
         "control_mapping_recall": _ratio(true_positives, true_positives + false_negatives),

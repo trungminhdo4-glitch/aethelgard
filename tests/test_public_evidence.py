@@ -23,6 +23,7 @@ from aethelgard.public_evidence import (
     PublicEvidenceError,
     append_audit_event,
     apply_public_evidence_review,
+    evaluate_public_evidence_benchmark,
     export_public_evidence_trust_bundle,
     run_public_evidence_benchmark,
     validate_source_locator,
@@ -615,8 +616,10 @@ def _write_synthetic_pdf(path: Path, page_texts: Sequence[str]) -> None:
         writer.write(handle)
 
 
+@pytest.mark.parametrize("finding_count", (1, 2))
 def test_pdf_source_preserves_page_numbers_across_empty_pages_and_measures_page_accuracy(
     tmp_path: Path,
+    finding_count: int,
 ) -> None:
     dataset = tmp_path / "dataset"
     shutil.copytree(DATASET, dataset)
@@ -625,7 +628,11 @@ def test_pdf_source_preserves_page_numbers_across_empty_pages_and_measures_page_
     _write_synthetic_pdf(
         pdf_path,
         (
-            "Cover sheet without control terms.",
+            (
+                "Restore test completed and tested. Primary site record approved by owner."
+                if finding_count == 2
+                else "Cover sheet without control terms."
+            ),
             "",
             "Restore test completed and tested. Recovery test record approved by owner.",
         ),
@@ -653,9 +660,11 @@ def test_pdf_source_preserves_page_numbers_across_empty_pages_and_measures_page_
 
     cases_path = dataset / "expected" / "cases.json"
     cases_doc = _read_json(cases_path)
-    for case in cast(list[dict[str, object]], cases_doc["cases"]):
-        if case.get("case_id") == "PEV-004":
-            case["expected_page"] = 3
+    cases = cast(list[dict[str, object]], cases_doc["cases"])
+    restore_case = next(case for case in cases if case["case_id"] == "PEV-004")
+    restore_case["expected_page"] = 3
+    if finding_count == 2:
+        cases.append(dict(restore_case, case_id="PEV-SECOND-RESTORE", expected_page=1))
     _write_json(cases_path, cases_doc)
 
     output = tmp_path / "out"
@@ -665,13 +674,59 @@ def test_pdf_source_preserves_page_numbers_across_empty_pages_and_measures_page_
         _context("operator", RUNNER_ID),
     )
     analysis = _analysis(output)
-    findings = [
-        item for item in _findings(analysis) if item.get("source_id") == "lab-restore-test"
-    ]
-    assert len(findings) == 1
-    assert findings[0]["page"] == 3
-    assert findings[0]["locator_basis"] == "pdf_page_text"
+    findings = [item for item in _findings(analysis) if item.get("source_id") == "lab-restore-test"]
+    expected_pages = {3} if finding_count == 1 else {1, 3}
+    assert len(findings) == finding_count
+    assert {item["page"] for item in findings} == expected_pages
+    assert all(item["locator_basis"] == "pdf_page_text" for item in findings)
 
     metrics = cast(Mapping[str, object], benchmark["metrics"])
-    assert metrics["page_accuracy"] == {"numerator": 1, "denominator": 1, "value": 1.0}
+    assert metrics["page_accuracy"] == {
+        "numerator": finding_count,
+        "denominator": finding_count,
+        "value": 1.0,
+    }
     assert benchmark["passed"] is True
+
+    if finding_count == 2:
+        results = cast(list[dict[str, object]], benchmark["case_results"])
+        pages_by_id = {item["finding_id"]: item["page"] for item in findings}
+        finding_by_case = {row["case_id"]: row["finding_id"] for row in results}
+        assert pages_by_id[finding_by_case["PEV-004"]] == 3
+        assert pages_by_id[finding_by_case["PEV-SECOND-RESTORE"]] == 1
+
+        without_second = dict(
+            analysis,
+            findings=[
+                item
+                for item in _findings(analysis)
+                if item["finding_id"] != finding_by_case["PEV-SECOND-RESTORE"]
+            ],
+        )
+        missing = evaluate_public_evidence_benchmark(dataset, without_second, reproducible=True)
+        missing_metrics = cast(Mapping[str, object], missing["metrics"])
+        assert missing_metrics["missed_evidence"] == 1
+        assert missing["passed"] is False
+
+        restore_case.pop("expected_page")
+        _write_json(cases_path, cases_doc)
+        with pytest.raises(PublicEvidenceError, match="ambiguous benchmark finding"):
+            evaluate_public_evidence_benchmark(dataset, analysis, reproducible=True)
+
+        restore_case["expected_text"] = "Recovery test record"
+        _write_json(cases_path, cases_doc)
+        assert evaluate_public_evidence_benchmark(dataset, analysis, reproducible=True)["passed"]
+
+
+@pytest.mark.parametrize("same_id", (True, False))
+def test_benchmark_rejects_duplicate_findings(tmp_path: Path, same_id: bool) -> None:
+    output, _ = _run(tmp_path)
+    analysis = _analysis(output)
+    findings = _findings(analysis)
+    duplicate = dict(findings[0])
+    if not same_id:
+        duplicate["finding_id"] = "PEF-DUPLICATE-LOCATOR"
+    analysis["findings"] = [*findings, duplicate]
+
+    with pytest.raises(PublicEvidenceError, match="duplicate"):
+        evaluate_public_evidence_benchmark(DATASET, analysis, reproducible=True)
