@@ -35,7 +35,7 @@ from aethelgard.document_ingest import (
     parse_docx_document,
     parse_json_csv_if_applicable,
     parse_markdown_document,
-    parse_pdf_document,
+    parse_pdf_document_pages,
     parse_text_document,
     parse_xlsx_document,
 )
@@ -1199,23 +1199,19 @@ def _findings_for_unit(
         start = int(cast(int, chunk["start_char"]))
         end = int(cast(int, chunk["end_char"]))
         for control in sorted(matches):
-            finding_id = (
-                "PEF-%s"
-                % _sha256_text(
-                    "\n".join(
-                        (
-                            dataset_id,
-                            context.tenant_id,
-                            source.source_id,
-                            digest,
-                            control,
-                            str(start),
-                            str(end),
-                            normalized_quote,
-                        )
-                    )
-                )[:FINDING_HASH_CHARS]
-            )
+            hash_parts = [
+                dataset_id,
+                context.tenant_id,
+                source.source_id,
+                digest,
+                control,
+                str(start),
+                str(end),
+                normalized_quote,
+            ]
+            if unit.page is not None:
+                hash_parts.append(str(unit.page))
+            finding_id = "PEF-%s" % _sha256_text("\n".join(hash_parts))[:FINDING_HASH_CHARS]
             finding: dict[str, object] = {
                 "tenant_id": context.tenant_id,
                 "run_id": "pending",
@@ -1254,6 +1250,15 @@ def _findings_for_unit(
 
 
 def _parse_text_units(path: Path, source_type: SourceType) -> tuple[TextUnit, ...]:
+    if source_type == "pdf":
+        pages = [
+            TextUnit(normalized_page, page_no, "pdf_page_text")
+            for page_no, page_text in parse_pdf_document_pages(path)
+            if (normalized_page := _normalize_text(page_text))
+        ]
+        if not pages:
+            raise PublicEvidenceError("parsed benchmark source is empty: %s" % path.name)
+        return tuple(pages)
     if source_type == "text":
         text = parse_text_document(path)
     elif source_type == "markdown":
@@ -1264,8 +1269,6 @@ def _parse_text_units(path: Path, source_type: SourceType) -> tuple[TextUnit, ..
         text = parse_docx_document(path)
     elif source_type == "xlsx":
         text = parse_xlsx_document(path)
-    elif source_type == "pdf":
-        text = parse_pdf_document(path)
     else:
         raise PublicEvidenceError("unsupported benchmark source type")
     normalized = _normalize_text(text)
@@ -1904,7 +1907,12 @@ def _finding_has_complete_source_reference(finding: Mapping[str, object]) -> boo
         "quote_sha256",
         "locator_basis",
     )
-    return all(finding.get(field) not in {None, ""} for field in required)
+    if not all(finding.get(field) not in {None, ""} for field in required):
+        return False
+    if finding.get("locator_basis") == "pdf_page_text":
+        page = finding.get("page")
+        return type(page) is int and page >= 1
+    return True
 
 
 def _validate_relative_safe_path(value: str, field_name: str) -> None:

@@ -185,21 +185,16 @@ def _classify_pypdf_error(
 # ---------------------------------------------------------------------------
 
 
-def stream_pdf_pages(
+def stream_pdf_indexed_pages(
     path: Path | str,
     *,
     strict: bool = True,
-) -> Iterator[str]:
-    """Streamt Text-Inhalt aus einer PDF-Datei seitenweise.
+) -> Iterator[tuple[int, str]]:
+    """Streamt ``(page_number, text)`` (1-basiert) fuer nicht-leere Seiten einer PDF-Datei.
 
-    Diese Funktion ist ein **Generator** und arbeitet strikt **lazy**:
-
-    - Die PDF-Datei wird NICHT komplett in den Speicher geladen.
-    - ``pypdf`` erhaelt einen offenen File-Handle (``open(..., "rb")``)
-      und liest Seiten on-demand.
-    - Pro ``yield`` wird nur der Text **einer** Seite emittiert.
-    - Bei ``break`` aus der Aufrufer-Schleife wird der File-Handle
-      sauber geschlossen (Python schliesst Generatoren mit ``__exit__``).
+    Leere Seiten (z. B. Deckblaetter oder Bilder ohne Text) erhoehen den
+    1-basierten Seitenindex, ohne emittiert zu werden, sodass nachfolgende
+    Seiten ihre exakte physische PDF-Seitenzahl behalten.
 
     Args:
         path: Pfad zur PDF-Datei (str oder ``Path``).
@@ -208,21 +203,10 @@ def stream_pdf_pages(
             fehlerhafte Seiten mit WARNING uebersprungen.
 
     Yields:
-        Text-Inhalt jeder erfolgreich extrahierten Seite. Leere Seiten
-        (z. B. Bilder ohne Text) werden uebersprungen.
+        Tupel ``(page_number, page_text)`` fuer jede nicht-leere Seite.
 
     Raises:
-        FileNotFoundError: Wenn ``path`` nicht existiert.
-        IsADirectoryError: Wenn ``path`` ein Verzeichnis ist.
-        FileSizeLimitExceededError: Bei Dateien > ``MAX_FILE_SIZE_BYTES`` (50 MB).
-        PdfDependencyMissingError: Wenn ``pypdf`` nicht installiert ist.
-        EncryptedPdfError: Wenn das PDF passwortpflichtig ist.
-        CorruptPdfError: Bei strukturell beschaedigten PDFs (nur ``strict=True``).
-        PdfParseError: Bei sonstigen Lese-/Extraktionsfehlern.
-
-    Examples:
-        >>> for page_text in stream_pdf_pages("policy.pdf"):
-        ...     print(page_text[:80])  # erste 80 Zeichen pro Seite
+        Siehe ``stream_pdf_pages``.
     """
     file_path = Path(path)
 
@@ -276,13 +260,56 @@ def stream_pdf_pages(
                 )
                 continue
             if text:
-                yield text
+                yield page_idx, text
 
         _LOGGER.debug(
             "stream_pdf_pages completed: %d pages from %s",
             page_count,
             file_path,
         )
+
+
+def stream_pdf_pages(
+    path: Path | str,
+    *,
+    strict: bool = True,
+) -> Iterator[str]:
+    """Streamt Text-Inhalt aus einer PDF-Datei seitenweise.
+
+    Diese Funktion ist ein **Generator** und arbeitet strikt **lazy**:
+
+    - Die PDF-Datei wird NICHT komplett in den Speicher geladen.
+    - ``pypdf`` erhaelt einen offenen File-Handle (``open(..., "rb")``)
+      und liest Seiten on-demand.
+    - Pro ``yield`` wird nur der Text **einer** Seite emittiert.
+    - Der File-Handle wird beim vollstaendigen Verbrauch oder expliziten
+      Schliessen des Generators freigegeben.
+
+    Args:
+        path: Pfad zur PDF-Datei (str oder ``Path``).
+        strict: Wenn ``True`` (Default), fuehren Strukturfehler einzelner
+            Seiten zu ``CorruptPdfError``. Bei ``False`` werden
+            fehlerhafte Seiten mit WARNING uebersprungen.
+
+    Yields:
+        Text-Inhalt jeder erfolgreich extrahierten Seite. Leere Seiten
+        (z. B. Bilder ohne Text) werden uebersprungen.
+
+    Raises:
+        FileNotFoundError: Wenn ``path`` nicht existiert.
+        IsADirectoryError: Wenn ``path`` ein Verzeichnis ist.
+        FileSizeLimitExceededError: Bei Dateien > ``MAX_FILE_SIZE_BYTES`` (50 MB).
+        PdfDependencyMissingError: Wenn ``pypdf`` nicht installiert ist.
+        EncryptedPdfError: Wenn das PDF passwortpflichtig ist.
+        CorruptPdfError: Bei strukturell beschaedigten PDFs (nur ``strict=True``).
+        PdfParseError: Bei sonstigen Lese-/Extraktionsfehlern.
+
+    Examples:
+        >>> for page_text in stream_pdf_pages("policy.pdf"):
+        ...     print(page_text[:80])  # erste 80 Zeichen pro Seite
+    """
+    for _page_idx, text in stream_pdf_indexed_pages(path, strict=strict):
+        yield text
 
 
 # ---------------------------------------------------------------------------

@@ -586,3 +586,92 @@ def test_cli_benchmark_run_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
     assert exit_code == 0
     assert (output / ANALYSIS_REPORT_NAME).is_file()
+
+
+def _write_synthetic_pdf(path: Path, page_texts: Sequence[str]) -> None:
+    import pypdf
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    writer = pypdf.PdfWriter()
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    for text in page_texts:
+        page = writer.add_blank_page(width=612, height=792)
+        if text:
+            font_ref = writer._add_object(font)
+            page[NameObject("/Resources")] = DictionaryObject(
+                {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_ref})}
+            )
+            stream = DecodedStreamObject()
+            escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            stream.set_data(f"BT /F1 12 Tf 72 720 Td ({escaped}) Tj ET".encode("latin-1"))
+            page[NameObject("/Contents")] = writer._add_object(stream)
+    with path.open("wb") as handle:
+        writer.write(handle)
+
+
+def test_pdf_source_preserves_page_numbers_across_empty_pages_and_measures_page_accuracy(
+    tmp_path: Path,
+) -> None:
+    dataset = tmp_path / "dataset"
+    shutil.copytree(DATASET, dataset)
+    pdf_rel = "generated-lab-evidence/restore_test_paged.pdf"
+    pdf_path = dataset / pdf_rel
+    _write_synthetic_pdf(
+        pdf_path,
+        (
+            "Cover sheet without control terms.",
+            "",
+            "Restore test completed and tested. Recovery test record approved by owner.",
+        ),
+    )
+    pdf_sha256 = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+
+    manifest_path = dataset / "manifest.json"
+    manifest = _read_json(manifest_path)
+    sources = cast(list[dict[str, object]], manifest["sources"])
+    for source in sources:
+        if source.get("source_id") == "lab-restore-test":
+            source["file_type"] = "pdf"
+            source["local_path"] = pdf_rel
+            source["sha256"] = pdf_sha256
+            source["used_excerpt_or_pages"] = "Pages 1-3 (page 2 empty)"
+    _write_json(manifest_path, manifest)
+    _update_source_register(
+        dataset,
+        "lab-restore-test",
+        file_type="pdf",
+        local_path=pdf_rel,
+        sha256=pdf_sha256,
+        used_excerpt_or_pages="Pages 1-3 (page 2 empty)",
+    )
+
+    cases_path = dataset / "expected" / "cases.json"
+    cases_doc = _read_json(cases_path)
+    for case in cast(list[dict[str, object]], cases_doc["cases"]):
+        if case.get("case_id") == "PEV-004":
+            case["expected_page"] = 3
+    _write_json(cases_path, cases_doc)
+
+    output = tmp_path / "out"
+    benchmark = run_public_evidence_benchmark(
+        dataset,
+        output,
+        _context("operator", RUNNER_ID),
+    )
+    analysis = _analysis(output)
+    findings = [
+        item for item in _findings(analysis) if item.get("source_id") == "lab-restore-test"
+    ]
+    assert len(findings) == 1
+    assert findings[0]["page"] == 3
+    assert findings[0]["locator_basis"] == "pdf_page_text"
+
+    metrics = cast(Mapping[str, object], benchmark["metrics"])
+    assert metrics["page_accuracy"] == {"numerator": 1, "denominator": 1, "value": 1.0}
+    assert benchmark["passed"] is True

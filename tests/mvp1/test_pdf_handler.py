@@ -38,6 +38,7 @@ from aethelgard.mvp1.pdf_handler import (
     _classify_pypdf_error,
     extract_pdf_text,
     is_pypdf_available,
+    stream_pdf_indexed_pages,
     stream_pdf_pages,
 )
 
@@ -200,6 +201,29 @@ class TestStreamPdfPagesSuccessful(unittest.TestCase):
         self.assertEqual(len(pages), 2)
         self.assertIn("Seite 1: risk", pages[0])
         self.assertIn("Seite 3: audit", pages[1])
+
+    def test_indexed_pages_preserve_page_numbers_across_empty_pages(self) -> None:
+        page1 = _build_page_mock("Seite 1: risk")
+        page_empty = _build_page_mock("")
+        page3 = _build_page_mock("Seite 3: audit")
+        reader = _build_reader_mock(pages=[page1, page_empty, page3])
+
+        with mock.patch("aethelgard.mvp1.pdf_handler._get_pypdf") as mock_get_pypdf:
+            mock_pypdf = mock.MagicMock()
+            mock_pypdf.PdfReader.return_value = reader
+            mock_get_pypdf.return_value = mock_pypdf
+
+            with mock.patch("aethelgard.mvp1.pdf_handler.Path") as mock_path_cls:
+                mock_path = mock.MagicMock(spec=Path)
+                mock_path.exists.return_value = True
+                mock_path.is_file.return_value = True
+                mock_path.stat.return_value = mock.MagicMock(st_size=1024)
+                mock_path.open.return_value.__enter__.return_value = mock.MagicMock()
+                mock_path_cls.return_value = mock_path
+
+                indexed = list(stream_pdf_indexed_pages(mock_path))
+
+        self.assertEqual(indexed, [(1, "Seite 1: risk"), (3, "Seite 3: audit")])
 
     def test_returns_iterator(self) -> None:
         page1 = _build_page_mock("text")
