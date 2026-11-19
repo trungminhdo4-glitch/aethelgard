@@ -168,6 +168,29 @@ def test_committed_public_evidence_benchmark_passes_with_traceable_findings(
     assert (output / BENCHMARK_REPORT_NAME).is_file()
 
 
+def test_benchmark_fails_when_a_required_page_is_missing(tmp_path: Path) -> None:
+    dataset = tmp_path / "dataset"
+    shutil.copytree(DATASET, dataset)
+    cases_path = dataset / "expected" / "cases.json"
+    cases_doc = _read_json(cases_path)
+    cases = cast(list[dict[str, object]], cases_doc["cases"])
+    case = next(item for item in cases if item["expected_evidence_status"] != "insufficient")
+    case["expected_page"] = 2
+    _write_json(cases_path, cases_doc)
+
+    benchmark = run_public_evidence_benchmark(
+        dataset,
+        tmp_path / "out",
+        _context("operator", RUNNER_ID),
+    )
+    metrics = cast(Mapping[str, object], benchmark["metrics"])
+    results = cast(list[dict[str, object]], benchmark["case_results"])
+    result = next(item for item in results if item["case_id"] == case["case_id"])
+    assert metrics["page_accuracy"] == {"numerator": 0, "denominator": 1, "value": 0.0}
+    assert result["passed"] is False
+    assert benchmark["passed"] is False
+
+
 def test_validate_source_locator_accepts_verified_pdf_page_and_exact_span() -> None:
     text = "Documented restore test completed successfully."
     quote = "restore test completed"

@@ -722,10 +722,12 @@ def evaluate_public_evidence_benchmark(
             )
             source_hits += int(source_match)
             locator_hits += int(locator_match)
+        page_match = case.expected_page is None or (
+            matched_finding is not None and matched_finding.get("page") == case.expected_page
+        )
         if case.expected_page is not None:
             page_cases += 1
-            if matched_finding is not None and matched_finding.get("page") == case.expected_page:
-                page_hits += 1
+            page_hits += int(page_match)
         status_match = actual_status == case.expected_evidence_status
         confidence_match = actual_confidence == case.expected_confidence_category
         confidence_hits += int(confidence_match)
@@ -750,7 +752,7 @@ def evaluate_public_evidence_benchmark(
                 "locator_correct": locator_match,
                 "status_correct": status_match,
                 "confidence_correct": confidence_match,
-                "passed": reference_match and status_match and confidence_match,
+                "passed": reference_match and status_match and confidence_match and page_match,
             }
         )
     unsupported_findings = sum(
