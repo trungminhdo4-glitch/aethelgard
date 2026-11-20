@@ -22,6 +22,7 @@ SBOM_FINDING_ID_PREFIX: Final[str] = "SBOM-F-"
 SBOM_ID_HASH_CHARS: Final[int] = 12
 SBOM_HASH_CHUNK_SIZE_BYTES: Final[int] = 1_048_576
 MAX_COMPONENTS: Final[int] = 2_000
+MAX_COMPONENT_NESTING_DEPTH: Final[int] = 8
 MAX_COMPONENT_FIELD_CHARS: Final[int] = 256
 MAX_LICENSES: Final[int] = 12
 MAX_HASHES: Final[int] = 12
@@ -202,12 +203,7 @@ def _validate_supported_format(payload: Mapping[str, object]) -> None:
 def _extract_components(payload: Mapping[str, object]) -> tuple[SbomComponent, ...]:
     if "components" not in payload:
         raise SbomError("CycloneDX components are required")
-    raw_components = payload.get("components", ())
-    if not isinstance(raw_components, Sequence) or isinstance(
-        raw_components,
-        (str, bytes, bytearray),
-    ):
-        raise SbomError("CycloneDX components must be an array")
+    raw_components = _flatten_raw_components(payload.get("components", ()), depth=1)
     if len(raw_components) > MAX_COMPONENTS:
         raise SbomError("CycloneDX components exceed maximum count")
 
@@ -223,6 +219,25 @@ def _extract_components(payload: Mapping[str, object]) -> tuple[SbomComponent, .
             bom_refs.add(bom_ref)
         components.append(_extract_component(value))
     return _with_unique_component_ids(components)
+
+
+def _flatten_raw_components(value: object, depth: int) -> list[object]:
+    """Return the component objects plus every nested CycloneDX ``components`` entry.
+
+    CycloneDX allows components to contain sub-components. Ignoring them would
+    silently under-report the inventory, so they are collected like top-level
+    components. The nesting depth is capped to bound the recursion.
+    """
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
+        raise SbomError("CycloneDX components must be an array")
+    if depth > MAX_COMPONENT_NESTING_DEPTH:
+        raise SbomError("CycloneDX component nesting depth exceeds maximum")
+    flattened: list[object] = []
+    for item in value:
+        flattened.append(item)
+        if isinstance(item, Mapping) and "components" in item:
+            flattened.extend(_flatten_raw_components(item.get("components"), depth + 1))
+    return flattened
 
 
 def _with_unique_component_ids(components: Sequence[SbomComponent]) -> tuple[SbomComponent, ...]:
