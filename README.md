@@ -304,7 +304,8 @@ python -m aethelgard.cli sbom ingest --input sbom.json --out reports/cscrm/sbom_
 python -m aethelgard.cli sbom findings --input sbom.json --out reports/cscrm/sbom_findings.json
 ```
 
-The SBOM MVP supports CycloneDX JSON `components` only. SPDX JSON is rejected with a
+The SBOM MVP supports CycloneDX JSON `components` only, including nested sub-components
+(nesting depth capped at 8; deeper input is rejected). SPDX JSON is rejected with a
 clear unsupported-format error. Findings are local metadata gaps only: missing version,
 missing license, missing checksum/hash, unknown package identifier, and duplicate
 component.
