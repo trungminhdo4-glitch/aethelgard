@@ -1,0 +1,45 @@
+{
+  "description": "Readable recipe for the generated three-page restore-test PDF used by the PDF pilot benchmark. The PDF itself is generated at test time and never versioned.",
+  "base_dataset": "benchmarks/public-evidence-v1",
+  "dataset_id": "public-evidence-pdf-pilot",
+  "source_id": "lab-restore-test",
+  "pdf_local_path": "generated-lab-evidence/restore_test_paged.pdf",
+  "document_version": "pdf-pilot-1",
+  "used_excerpt_or_pages": "Pages 1 and 3; page 2 intentionally blank",
+  "pages": [
+    "Restore test completed and tested. Primary site record approved by owner.",
+    "",
+    "Restore test completed and tested. Recovery test record approved by owner."
+  ],
+  "case_overrides": {
+    "PEV-004": {
+      "expected_page": 1,
+      "expected_text": "Primary site record",
+      "reviewed_at": "2026-11-23T00:00:00Z",
+      "reviewer": "synthetic-fixture-author"
+    }
+  },
+  "added_cases": [
+    {
+      "allowed_statement": "The generated record contains a traceable restore-test candidate.",
+      "case_id": "PEV-PDF-RECOVERY",
+      "expected_confidence_category": "high",
+      "expected_control": "restore_test",
+      "expected_evidence_status": "positive",
+      "expected_page": 3,
+      "expected_text": "Recovery test record",
+      "forbidden_statement": "Recovery capability is certified.",
+      "rationale": "The record contains restore/recovery terms plus test, record, approval, and ownership signals.",
+      "review_status": "provisional_internal_reference",
+      "reviewed_at": "2026-11-23T00:00:00Z",
+      "reviewer": "synthetic-fixture-author",
+      "second_review": null,
+      "source_id": "lab-restore-test"
+    }
+  ],
+  "negative_control": {
+    "description": "Deliberately wrong reference: the recovery finding is on page 3, the case claims page 2 (the blank page).",
+    "case_id": "PEV-PDF-RECOVERY",
+    "expected_page": 2
+  }
+}
