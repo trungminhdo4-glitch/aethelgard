@@ -33,7 +33,7 @@ Python runtime can modify the program and is outside the current integrity model
 
 | Threat | Implemented control | Residual risk |
 |---|---|---|
-| Invented source reference | Exact normalized span and quote-hash validation; page claims require a reliable page | Current production parser does not emit PDF page or table-cell coordinates |
+| Invented source reference | Exact normalized span and quote-hash validation; page claims require a reliable page | Public-evidence PDF findings carry the 1-based page from `pypdf`; document-ingest triage uses `chunk:N` locators, and no parser emits table-cell coordinates |
 | Changed or substituted source | Manifest SHA-256 check, register parity, detected/declarative type check | A repository writer can change code and manifests together |
 | Forged reviewed report | Strict field allowlists, content-hash verification, matching analysis/review audit proof | No digital signature or external timestamp authority |
 | Review bypass | Complete review required; three distinct actor IDs; export accepts only reviewed statuses | Actor IDs are caller assertions, not authenticated principals |
