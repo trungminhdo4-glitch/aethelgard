@@ -8,6 +8,15 @@
   page indices across empty pages, and `page_accuracy` is measured whenever expected
   cases declare `expected_page`. The committed ten-source v1 dataset contains no PDF
   source (`expected_page = null`), and CSV/XLSX table-cell coordinates are not emitted.
+- PDF text follows the content-stream order reported by `pypdf`; there is no layout or
+  column analysis. Columns drawn line by line interleave, which can break keyword
+  phrases. Table cells are flattened into space-separated lines without coordinates.
+- Public-evidence matching is page-local: a phrase split by a page break is not
+  matched on either page (the joined-text document-ingest path still matches it).
+  Whitespace-only pages are emitted by the page stream but produce no findings.
+- PDFs without a text layer (for example scans) yield no text and there is no OCR;
+  public-evidence rejects such a source as empty. These behaviours are
+  pinned by `tests/test_pdf_layout_extraction.py` (checked with pypdf 6.14.2 and 7.1.0).
 - The deterministic keyword rules are narrow. Long, noisy, multilingual, repeated,
   or adversarially phrased documents need a broader expert-labelled benchmark.
 - Multiple findings for the same source/control pair are rejected during benchmark
