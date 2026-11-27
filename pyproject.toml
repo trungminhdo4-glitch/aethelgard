@@ -23,7 +23,7 @@ classifiers = [
   "Topic :: Security",
 ]
 dependencies = [
-  "pydantic>=2.14.3,<3.0",
+  "pydantic>=2.14.4,<3.0",
 ]
 
 [project.optional-dependencies]
