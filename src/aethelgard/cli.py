@@ -105,6 +105,7 @@ from aethelgard.sbom import (
     build_sbom_findings_report,
     build_sbom_inventory,
 )
+from aethelgard.sbom_diff import run_sbom_diff
 from aethelgard.supplier_profile import (
     SupplierProfileContractError,
     validate_supplier_profile_contract,
@@ -622,6 +623,38 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         type=Path,
         help="Output SBOM findings JSON file.",
+    )
+    sbom_diff_parser = sbom_subparsers.add_parser(
+        "diff",
+        help="Compare two CycloneDX SBOM files or inventories for release-to-release deltas.",
+    )
+    sbom_diff_parser.add_argument(
+        "--base",
+        required=True,
+        type=Path,
+        help="Baseline CycloneDX SBOM or inventory JSON file.",
+    )
+    sbom_diff_parser.add_argument(
+        "--current",
+        required=True,
+        type=Path,
+        help="Current CycloneDX SBOM or inventory JSON file.",
+    )
+    sbom_diff_parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Optional output directory for sbom_diff.json and sbom_diff.md.",
+    )
+    sbom_diff_parser.add_argument(
+        "--fail-on-removed-license",
+        action="store_true",
+        help="Exit with code 1 if any matched component had a license removed.",
+    )
+    sbom_diff_parser.add_argument(
+        "--fail-on-new-gaps",
+        action="store_true",
+        help="Exit with code 1 if any new SBOM metadata gaps were introduced.",
     )
 
     public_data_parser = subparsers.add_parser(
@@ -1592,6 +1625,21 @@ def _run_trust_bundle_build(args: argparse.Namespace) -> int:
 
 def _run_sbom(args: argparse.Namespace) -> int:
     try:
+        if args.sbom_command == "diff":
+            out_dir = cast(Path | None, args.out)
+            diff = run_sbom_diff(
+                cast(Path, args.base),
+                cast(Path, args.current),
+                out_dir,
+            )
+            if out_dir is None:
+                print(json.dumps(diff, indent=2, sort_keys=True))
+            summary = cast(Mapping[str, object], diff["summary"])
+            if bool(args.fail_on_removed_license) and bool(summary["has_removed_licenses"]):
+                return 1
+            if bool(args.fail_on_new_gaps) and bool(summary["has_new_gaps"]):
+                return 1
+            return 0
         output_path = _resolve_output_path(cast(Path, args.out))
         if args.sbom_command == "ingest":
             build_sbom_inventory(cast(Path, args.input), output_path)
