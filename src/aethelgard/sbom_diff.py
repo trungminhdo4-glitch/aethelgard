@@ -244,7 +244,17 @@ def _reconcile_by_name(
     list[SbomComponent],
     list[SbomComponent],
 ]:
-    """Pair unambiguous 1-to-1 name matches when purl was added or dropped."""
+    """Pair unambiguous 1-to-1 name matches when purl was added or dropped.
+
+    Only pairs where exactly one side carries a purl are eligible. When both
+    sides carry a purl, the purls already decided the identity: a different
+    versionless purl (``pkg:npm/debug`` vs ``pkg:pypi/debug``) is a different
+    package and must surface as removed + added, never as a version change.
+    Purls are compared as written (casefolded, no percent-decoding or
+    ecosystem-specific name normalisation), so a respelled purl of the same
+    package (``foo_bar`` vs ``foo-bar``) is also reported as removed + added:
+    the conservative direction for a supply-chain report.
+    """
     base_by_name: dict[str, list[int]] = {}
     curr_by_name: dict[str, list[int]] = {}
     for idx, comp in enumerate(unmatched_base):
@@ -255,6 +265,8 @@ def _reconcile_by_name(
         name_key = comp["name"].casefold()
         if name_key:
             curr_by_name.setdefault(name_key, []).append(idx)
+    # Ambiguity is judged on all same-name candidates before filtering, so a
+    # purl-less entry is never paired while a purl-carrying twin competes for it.
 
     paired_b: set[int] = set()
     paired_c: set[int] = set()
@@ -265,6 +277,8 @@ def _reconcile_by_name(
         if len(b_indices) == 1 and len(c_indices) == 1:
             b_idx = b_indices[0]
             c_idx = c_indices[0]
+            if bool(unmatched_base[b_idx]["purl"]) == bool(unmatched_curr[c_idx]["purl"]):
+                continue
             pairs.append((unmatched_base[b_idx], unmatched_curr[c_idx]))
             paired_b.add(b_idx)
             paired_c.add(c_idx)

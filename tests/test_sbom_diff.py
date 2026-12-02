@@ -456,3 +456,94 @@ def test_e2e_sbom_ingest_to_sbom_diff_and_triage_diff(
     assert triage_diff_data["summary"]["has_regressions"] is False
     assert triage_diff_data["summary"]["improved_count"] >= 1
     assert (triage_diff_dir / DIFF_MD_NAME).exists()
+
+
+def _named(name: str, version: str, purl: str) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "name": name,
+        "version": version,
+        "licenses": [{"license": {"id": "MIT"}}],
+        "hashes": [{"alg": "SHA-256", "content": "a" * 64}],
+    }
+    if purl:
+        entry["purl"] = purl
+    return entry
+
+
+def test_sbom_diff_same_name_different_ecosystem_is_not_a_version_change(
+    tmp_path: Path,
+) -> None:
+    """npm 'debug' replaced by pypi 'debug' is a package swap, not a downgrade."""
+    base_file = _write_json(
+        tmp_path / "base.json",
+        _cyclonedx_payload([_named("debug", "4.3.4", "pkg:npm/debug@4.3.4")]),
+    )
+    curr_file = _write_json(
+        tmp_path / "curr.json",
+        _cyclonedx_payload([_named("debug", "0.1.0", "pkg:pypi/debug@0.1.0")]),
+    )
+
+    diff = run_sbom_diff(base_file, curr_file)
+    summary = cast(dict[str, Any], diff["summary"])
+    assert summary["version_changed_count"] == 0
+    assert summary["removed_count"] == 1
+    assert summary["added_count"] == 1
+    assert cast(list[dict[str, Any]], diff["removed"])[0]["purl"] == "pkg:npm/debug@4.3.4"
+    assert cast(list[dict[str, Any]], diff["added"])[0]["purl"] == "pkg:pypi/debug@0.1.0"
+
+
+def test_sbom_diff_still_pairs_by_name_when_purl_is_dropped_or_added(
+    tmp_path: Path,
+) -> None:
+    base_file = _write_json(
+        tmp_path / "base.json",
+        _cyclonedx_payload(
+            [
+                _named("lost-purl", "1.0.0", "pkg:npm/lost-purl@1.0.0"),
+                _named("gained-purl", "2.0.0", ""),
+            ]
+        ),
+    )
+    curr_file = _write_json(
+        tmp_path / "curr.json",
+        _cyclonedx_payload(
+            [
+                _named("lost-purl", "1.1.0", ""),
+                _named("gained-purl", "2.1.0", "pkg:npm/gained-purl@2.1.0"),
+            ]
+        ),
+    )
+
+    diff = run_sbom_diff(base_file, curr_file)
+    summary = cast(dict[str, Any], diff["summary"])
+    assert summary["removed_count"] == 0
+    assert summary["added_count"] == 0
+    changed = {
+        item["name"]: (item["base_version"], item["current_version"])
+        for item in cast(list[dict[str, Any]], diff["version_changed"])
+    }
+    assert changed == {"gained-purl": ("2.0.0", "2.1.0"), "lost-purl": ("1.0.0", "1.1.0")}
+
+
+def test_sbom_diff_is_independent_of_component_order(tmp_path: Path) -> None:
+    comps_base = [
+        _named("debug", "4.3.4", "pkg:npm/debug@4.3.4"),
+        _named("left", "1.0.0", "pkg:npm/left@1.0.0"),
+    ]
+    comps_curr = [
+        _named("debug", "0.1.0", "pkg:pypi/debug@0.1.0"),
+        _named("left", "1.0.1", "pkg:npm/left@1.0.1"),
+    ]
+    a = run_sbom_diff(
+        _write_json(tmp_path / "a_base.json", _cyclonedx_payload(comps_base)),
+        _write_json(tmp_path / "a_curr.json", _cyclonedx_payload(comps_curr)),
+    )
+    b = run_sbom_diff(
+        _write_json(tmp_path / "b_base.json", _cyclonedx_payload(list(reversed(comps_base)))),
+        _write_json(tmp_path / "b_curr.json", _cyclonedx_payload(list(reversed(comps_curr)))),
+    )
+    for key in ("added", "removed", "version_changed", "license_changed", "metadata_gaps"):
+        assert json.dumps(a[key], sort_keys=True) == json.dumps(b[key], sort_keys=True), key
+    for diff in (a, b):
+        changed = cast(list[dict[str, Any]], diff["version_changed"])
+        assert [item["name"] for item in changed] == ["left"]
