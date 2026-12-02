@@ -111,6 +111,7 @@ from aethelgard.supplier_profile import (
 )
 from aethelgard.supplier_risk import SUPPLIER_RISK_JSON_NAME, SupplierRiskError, run_supplier_risk
 from aethelgard.triage import REPORT_JSON_NAME, run_eval, run_triage
+from aethelgard.triage_diff import run_triage_diff
 from aethelgard.trust_bundle import TrustBundleError, build_trust_bundle_preview
 
 _PROJECT_ROOT: Final[Path] = Path(__file__).resolve().parents[2]
@@ -179,6 +180,33 @@ def build_parser() -> argparse.ArgumentParser:
         "--audit",
         action="store_true",
         help="Append run metadata to reports/audit/aethelgard_runs.jsonl.",
+    )
+
+    triage_diff_parser = subparsers.add_parser(
+        "triage-diff",
+        help="Compare two triage evidence_report.json files for NIS-2 coverage deltas.",
+    )
+    triage_diff_parser.add_argument(
+        "--base",
+        required=True,
+        type=Path,
+        help="Baseline evidence_report.json path.",
+    )
+    triage_diff_parser.add_argument(
+        "--current",
+        required=True,
+        type=Path,
+        help="Current evidence_report.json path.",
+    )
+    triage_diff_parser.add_argument(
+        "--out",
+        type=Path,
+        help="Optional output directory for triage_diff.json and triage_diff.md.",
+    )
+    triage_diff_parser.add_argument(
+        "--fail-on-regression",
+        action="store_true",
+        help="Exit with code 1 if any NIS-2 control coverage status regressed.",
     )
 
     eval_parser = subparsers.add_parser("eval", help="Evaluate fixtures against golden labels.")
@@ -988,16 +1016,25 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _run_triage_commands(args: argparse.Namespace) -> int:
+    if args.command == "triage-diff":
+        diff = run_triage_diff(args.base, args.current, args.out)
+        if args.out is None:
+            print(json.dumps(diff, indent=2, sort_keys=True))
+        return 1 if (args.fail_on_regression and diff["summary"]["has_regressions"]) else 0
+    result = run_triage(args.input, args.out)
+    if args.audit:
+        _append_triage_audit(args.input, args.out, result)
+    return int(result["summary"]["exit_code"])
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the AethelGard CLI."""
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.command == "triage":
-        result = run_triage(args.input, args.out)
-        if args.audit:
-            _append_triage_audit(args.input, args.out, result)
-        exit_code = int(result["summary"]["exit_code"])
+    if args.command in {"triage", "triage-diff"}:
+        exit_code = _run_triage_commands(args)
     elif args.command == "eval":
         report = run_eval(args.fixtures, args.labels, args.out)
         if args.audit:
