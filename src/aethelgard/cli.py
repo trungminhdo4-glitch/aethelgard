@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, cast
 
+from aethelgard import __version__
 from aethelgard import review as review_module
 from aethelgard.answer_vault import (
     ANSWER_LIBRARY_EXPORT_NAME,
@@ -162,6 +163,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m aethelgard.cli",
         description="Local NIS-2 evidence triage for synthetic or owner-approved documents.",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=__version__,
+        help="Show the AethelGard version and exit.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
