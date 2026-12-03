@@ -22,6 +22,7 @@ from aethelgard.sbom import (
     SbomError,
     SbomFindingType,
     build_sbom_inventory,
+    sanitize_sbom_field,
 )
 
 SBOM_DIFF_SCHEMA: Final[str] = "aethelgard/sbom-diff@1"
@@ -69,16 +70,29 @@ def _normalize_inventory_payload(
             raise SbomError("SBOM inventory component %d must be an object" % index)
         components.append(_normalize_component(cast(Mapping[str, object], item)))
 
-    source_label = str(payload.get("source_label", "")).strip() or fallback_label or "sbom"
+    raw_label = str(payload.get("source_label", "")).strip() or fallback_label or "sbom"
+    source_label = sanitize_sbom_field(raw_label, "source label")
     return {
-        "schema_version": str(payload.get("schema_version", SBOM_SCHEMA_VERSION)),
+        "schema_version": sanitize_sbom_field(
+            str(payload.get("schema_version", SBOM_SCHEMA_VERSION)).strip(),
+            "schema version",
+        ),
         "inventory_type": SBOM_INVENTORY_TYPE,
-        "inventory_id": str(payload.get("inventory_id", "")),
+        "inventory_id": sanitize_sbom_field(
+            str(payload.get("inventory_id", "")).strip(),
+            "inventory id",
+        ),
         "source_label": source_label,
-        "sbom_sha256": str(payload.get("sbom_sha256", "")),
+        "sbom_sha256": sanitize_sbom_field(
+            str(payload.get("sbom_sha256", "")).strip(),
+            "sbom sha256",
+        ),
         "component_count": len(components),
         "components": tuple(components),
-        "tool_version": str(payload.get("tool_version", __version__)),
+        "tool_version": sanitize_sbom_field(
+            str(payload.get("tool_version", __version__)).strip(),
+            "tool version",
+        ),
     }
 
 
@@ -89,7 +103,7 @@ def _normalize_component(item: Mapping[str, object]) -> SbomComponent:
         for lic in raw_licenses:
             text = str(lic).strip()
             if text:
-                licenses.append(text)
+                licenses.append(sanitize_sbom_field(text, "component license"))
 
     raw_hashes = item.get("hashes", ())
     hashes: list[dict[str, str]] = []
@@ -97,16 +111,22 @@ def _normalize_component(item: Mapping[str, object]) -> SbomComponent:
         for entry in raw_hashes:
             if not isinstance(entry, Mapping):
                 continue
-            alg = str(entry.get("alg", "")).strip()
-            content = str(entry.get("content", "")).strip()
+            alg = sanitize_sbom_field(str(entry.get("alg", "")).strip(), "hash algorithm")
+            content = sanitize_sbom_field(str(entry.get("content", "")).strip(), "hash content")
             if alg and content:
                 hashes.append({"alg": alg, "content": content})
 
     return {
-        "component_id": str(item.get("component_id", "")).strip(),
-        "name": str(item.get("name", "")).strip(),
-        "version": str(item.get("version", "")).strip(),
-        "purl": str(item.get("purl", "")).strip(),
+        "component_id": sanitize_sbom_field(
+            str(item.get("component_id", "")).strip(),
+            "component id",
+        ),
+        "name": sanitize_sbom_field(str(item.get("name", "")).strip(), "component name"),
+        "version": sanitize_sbom_field(
+            str(item.get("version", "")).strip(),
+            "component version",
+        ),
+        "purl": sanitize_sbom_field(str(item.get("purl", "")).strip(), "component purl"),
         "licenses": tuple(sorted(set(licenses))),
         "hashes": tuple(sorted(hashes, key=lambda h: (h["alg"], h["content"]))),
     }
@@ -431,12 +451,14 @@ def compare_sbom_inventories(
 
     version_changed: list[dict[str, object]] = []
     license_changed: list[dict[str, object]] = []
+    checksum_changed: list[dict[str, object]] = []
     unchanged_count = 0
     removed_license_count = 0
 
     for base_comp, curr_comp in matched:
         ver_diff = base_comp["version"] != curr_comp["version"]
         lic_diff = base_comp["licenses"] != curr_comp["licenses"]
+        hash_diff = base_comp["hashes"] != curr_comp["hashes"]
         if ver_diff:
             version_changed.append(
                 {
@@ -470,11 +492,23 @@ def compare_sbom_inventories(
                     "removed_licenses": removed_licenses,
                 }
             )
+        if not ver_diff and hash_diff:
+            checksum_changed.append(
+                {
+                    "name": curr_comp["name"] or base_comp["name"],
+                    "version": curr_comp["version"],
+                    "purl": curr_comp["purl"] or base_comp["purl"],
+                    "base_component_id": base_comp["component_id"],
+                    "current_component_id": curr_comp["component_id"],
+                    "base_hashes": list(base_comp["hashes"]),
+                    "current_hashes": list(curr_comp["hashes"]),
+                }
+            )
         if (
             not ver_diff
             and not lic_diff
             and base_comp["purl"] == curr_comp["purl"]
-            and base_comp["hashes"] == curr_comp["hashes"]
+            and not hash_diff
         ):
             unchanged_count += 1
 
@@ -513,9 +547,11 @@ def compare_sbom_inventories(
             "removed_count": len(removed),
             "version_changed_count": len(version_changed),
             "license_changed_count": len(license_changed),
+            "checksum_changed_count": len(checksum_changed),
             "unchanged_count": unchanged_count,
             "removed_license_count": removed_license_count,
             "has_removed_licenses": removed_license_count > 0,
+            "has_checksum_changes": len(checksum_changed) > 0,
             "new_gap_count": len(new_gaps),
             "resolved_gap_count": len(resolved_gaps),
             "has_new_gaps": len(new_gaps) > 0,
@@ -524,6 +560,7 @@ def compare_sbom_inventories(
         "removed": [_serialize_component(comp) for comp in removed],
         "version_changed": version_changed,
         "license_changed": license_changed,
+        "checksum_changed": checksum_changed,
         "metadata_gaps": metadata_gaps,
     }
 
@@ -561,6 +598,7 @@ def render_sbom_diff_markdown(diff: Mapping[str, object]) -> str:
         f"- Added: `{summary['added_count']}` | Removed: `{summary['removed_count']}` | "
         f"Version changed: `{summary['version_changed_count']}` | "
         f"License changed: `{summary['license_changed_count']}` | "
+        f"Checksum changed (same version): `{summary.get('checksum_changed_count', 0)}` | "
         f"Unchanged: `{summary['unchanged_count']}`",
         f"- New metadata gaps: `{summary['new_gap_count']}` | "
         f"Resolved metadata gaps: `{summary['resolved_gap_count']}` | "
@@ -585,6 +623,10 @@ def render_sbom_diff_markdown(diff: Mapping[str, object]) -> str:
     _append_license_section(
         lines,
         cast(Sequence[Mapping[str, object]], diff.get("license_changed", ())),
+    )
+    _append_checksum_section(
+        lines,
+        cast(Sequence[Mapping[str, object]], diff.get("checksum_changed", ())),
     )
     _append_gap_section(
         lines,
@@ -662,6 +704,45 @@ def _append_license_section(
             f"| {_format_licenses(item.get('base_licenses', ()))} -> "
             f"{_format_licenses(item.get('current_licenses', ()))} "
             f"| {_format_licenses(item.get('removed_licenses', ()))} |"
+        )
+    lines.append("")
+
+
+def _format_hashes(hashes: object) -> str:
+    if isinstance(hashes, Sequence) and not isinstance(hashes, (str, bytes, bytearray)):
+        parts: list[str] = []
+        for entry in hashes:
+            if isinstance(entry, Mapping):
+                alg = str(entry.get("alg", "")).strip()
+                content = str(entry.get("content", "")).strip()
+                if alg and content:
+                    short = content[:16] + "..." if len(content) > 16 else content
+                    parts.append(f"`{alg}:{short}`")
+        if parts:
+            return ", ".join(parts)
+    return "(none)"
+
+
+def _append_checksum_section(
+    lines: list[str],
+    items: Sequence[Mapping[str, object]],
+) -> None:
+    lines.extend(("## Checksum Changes (Same Version)", ""))
+    if not items:
+        lines.extend(("None.", ""))
+        return
+    lines.extend(
+        (
+            "| Component | Version | Base Hashes -> Current Hashes |",
+            "| --- | --- | --- |",
+        )
+    )
+    for item in items:
+        lines.append(
+            f"| `{item.get('name', '')}` "
+            f"| {_format_value(item.get('version', ''))} "
+            f"| {_format_hashes(item.get('base_hashes', ()))} -> "
+            f"{_format_hashes(item.get('current_hashes', ()))} |"
         )
     lines.append("")
 

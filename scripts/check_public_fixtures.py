@@ -119,18 +119,23 @@ def _check_domains(path: Path, text: str) -> list[str]:
     return findings
 
 
+def _line_number_at(text: str, offset: int) -> int:
+    return text.count("\n", 0, offset) + 1
+
+
 def _check_ips(path: Path, text: str) -> list[str]:
     findings: list[str] = []
     for match in IPV4_PATTERN.finditer(text):
+        line_no = _line_number_at(text, match.start())
         try:
             address = ipaddress.ip_address(match.group(0))
         except ValueError:
-            findings.append("%s: invalid IPv4-like value %s" % (path, match.group(0)))
+            findings.append("%s:%d: invalid IPv4-like value (redacted)" % (path, line_no))
             continue
         if any(address in network for network in ALLOWED_EXAMPLE_NETWORKS):
             continue
         if address.is_private:
-            findings.append("%s: private IP address %s" % (path, address))
+            findings.append("%s:%d: private IP address detected (redacted)" % (path, line_no))
     return findings
 
 
@@ -141,13 +146,15 @@ def _check_phone_numbers(path: Path, text: str) -> list[str]:
         if "192.0.2." in value or "198.51.100." in value or "203.0.113." in value:
             continue
         if (
-            ISO_DATE_PATTERN.fullmatch(value)
+            IPV4_PATTERN.fullmatch(value)
+            or ISO_DATE_PATTERN.fullmatch(value)
             or DOT_DATE_PATTERN.fullmatch(value)
             or CVE_ID_FRAGMENT_PATTERN.fullmatch(value)
             or _looks_embedded_in_hash(text, match.start(), match.end())
         ):
             continue
-        findings.append("%s: possible phone number %s" % (path, value))
+        line_no = _line_number_at(text, match.start())
+        findings.append("%s:%d: possible phone number detected (redacted)" % (path, line_no))
     return findings
 
 

@@ -465,6 +465,11 @@ def _hash_sequence(value: object) -> tuple[Mapping[str, object], ...]:
     return tuple(cast(Mapping[str, object], item) for item in value if isinstance(item, Mapping))
 
 
+def sanitize_sbom_field(value: str, field_name: str) -> str:
+    """Validate length/forbidden markers and mask sensitive patterns in an SBOM field."""
+    return _safe_export_text(value, field_name)
+
+
 def _safe_export_text(value: str, field_name: str) -> str:
     if len(value) > MAX_COMPONENT_FIELD_CHARS:
         raise SbomError("%s exceeds length limit" % field_name)
