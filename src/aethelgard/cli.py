@@ -99,6 +99,7 @@ from aethelgard.redaction_preflight import (
     run_redaction_preflight,
     write_preflight_reports,
 )
+from aethelgard.release_review import ReleaseReviewError, run_release_review_workflow
 from aethelgard.review import REVIEWED_REPORT_JSON_NAME, ReviewApplyError, apply_review_csv
 from aethelgard.sbom import (
     SbomError,
@@ -593,6 +594,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="Output trust bundle preview directory.",
     )
+    trust_bundle_build_parser.add_argument(
+        "--sbom-diff",
+        type=Path,
+        default=None,
+        help="Optional sbom_diff.json to include metadata-only release delta summary.",
+    )
 
     sbom_parser = subparsers.add_parser(
         "sbom",
@@ -655,6 +662,43 @@ def build_parser() -> argparse.ArgumentParser:
         "--fail-on-new-gaps",
         action="store_true",
         help="Exit with code 1 if any new SBOM metadata gaps were introduced.",
+    )
+    sbom_diff_parser.add_argument(
+        "--fail-on-checksum-change",
+        action="store_true",
+        help="Exit with code 1 if any component changed checksum without changing version.",
+    )
+
+    release_review_parser = subparsers.add_parser(
+        "release-review",
+        help="Run the end-to-end offline C-SCRM supplier & SBOM release-review workflow.",
+    )
+    release_review_subparsers = release_review_parser.add_subparsers(
+        dest="release_review_command",
+        required=True,
+    )
+    release_review_run_parser = release_review_subparsers.add_parser(
+        "run",
+        help="Execute preflight, triage, SBOM diff/gaps, evidence, risk, and trust-bundle flow.",
+    )
+    release_review_run_parser.add_argument("--docs", required=True, type=Path)
+    release_review_run_parser.add_argument("--questionnaire", required=True, type=Path)
+    release_review_run_parser.add_argument("--supplier-profile", required=True, type=Path)
+    release_review_run_parser.add_argument("--current-sbom", required=True, type=Path)
+    release_review_run_parser.add_argument("--base-sbom", type=Path, default=None)
+    release_review_run_parser.add_argument("--doc-review-csv", type=Path, default=None)
+    release_review_run_parser.add_argument("--sbom-review-csv", type=Path, default=None)
+    release_review_run_parser.add_argument("--questionnaire-review-csv", type=Path, default=None)
+    release_review_run_parser.add_argument(
+        "--synthetic-demo-reviews",
+        action="store_true",
+        help="Populate explicit non-production review decisions for synthetic pilot runs.",
+    )
+    release_review_run_parser.add_argument("--out", required=True, type=Path)
+    release_review_run_parser.add_argument(
+        "--fail-on-gate",
+        action="store_true",
+        help="Exit with code 1 when gate_status is gate_failed.",
     )
 
     public_data_parser = subparsers.add_parser(
@@ -1101,6 +1145,7 @@ def main(argv: list[str] | None = None) -> int:
         "support-bundle",
         "workspace",
         "ml",
+        "release-review",
     }:
         exit_code = _run_local_workflow(args)
     else:
@@ -1126,6 +1171,7 @@ def _run_local_workflow(args: argparse.Namespace) -> int:
         "support-bundle": _run_support_bundle,
         "workspace": _run_workspace,
         "ml": _run_ml,
+        "release-review": _run_release_review,
     }
     handler = handlers.get(str(args.command))
     if handler is not None:
@@ -1616,10 +1662,46 @@ def _run_trust_bundle_build(args: argparse.Namespace) -> int:
             cast(Path, args.supplier_risk),
             cast(Path, args.questionnaire),
             output_path,
+            sbom_diff_path=cast(Path | None, args.sbom_diff),
         )
     except (EvidenceStoreError, ReviewApplyError, TrustBundleError) as exc:
         print("trust-bundle build failed: %s" % exc, file=sys.stderr)
         return C_SCRM_ERROR_EXIT_CODE
+    return 0
+
+
+def _run_release_review(args: argparse.Namespace) -> int:
+    if args.release_review_command != "run":
+        raise ReleaseReviewError("unknown release-review command: %s" % args.release_review_command)
+    try:
+        output_path = _resolve_output_path(cast(Path, args.out))
+        packet = run_release_review_workflow(
+            docs_dir=cast(Path, args.docs),
+            questionnaire_csv=cast(Path, args.questionnaire),
+            supplier_profile_path=cast(Path, args.supplier_profile),
+            current_sbom_path=cast(Path, args.current_sbom),
+            out_dir=output_path,
+            base_sbom_path=cast(Path | None, args.base_sbom),
+            doc_review_csv=cast(Path | None, args.doc_review_csv),
+            sbom_review_csv=cast(Path | None, args.sbom_review_csv),
+            questionnaire_review_csv=cast(Path | None, args.questionnaire_review_csv),
+            synthetic_demo_reviews=bool(args.synthetic_demo_reviews),
+        )
+    except (
+        ControlCatalogError,
+        EvidenceBridgeError,
+        EvidenceStoreError,
+        QuestionnaireError,
+        ReleaseReviewError,
+        ReviewApplyError,
+        SbomError,
+        SupplierRiskError,
+        TrustBundleError,
+    ) as exc:
+        print("release-review run failed: %s" % exc, file=sys.stderr)
+        return C_SCRM_ERROR_EXIT_CODE
+    if bool(args.fail_on_gate) and packet.get("gate_status") == "gate_failed":
+        return 1
     return 0
 
 
@@ -1638,6 +1720,8 @@ def _run_sbom(args: argparse.Namespace) -> int:
             if bool(args.fail_on_removed_license) and bool(summary["has_removed_licenses"]):
                 return 1
             if bool(args.fail_on_new_gaps) and bool(summary["has_new_gaps"]):
+                return 1
+            if bool(args.fail_on_checksum_change) and bool(summary["has_checksum_changes"]):
                 return 1
             return 0
         output_path = _resolve_output_path(cast(Path, args.out))
