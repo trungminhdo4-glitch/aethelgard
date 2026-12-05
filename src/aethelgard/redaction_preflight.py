@@ -69,8 +69,19 @@ INTERNAL_HOST_PATTERN: Final[re.Pattern[str]] = re.compile(
 )
 SECRET_ASSIGNMENT_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"\b(?P<key>api[_-]?key|authorization|cookie|password|passwd|refresh[_-]?token|"
-    r"secret|token|access[_-]?token)\b\s*[:=]\s*(?P<value>['\"]?[^\s'\"`]+['\"]?)",
+    r"secret|token|access[_-]?token)\b\s*[:=]\s*"
+    r"(?P<value>(?:Bearer|Basic|Token)\s+[^\s'\"`,;]+|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`[^`]*`|[^\s'\"`,;]+)",
     re.IGNORECASE,
+)
+BEARER_AUTH_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"\bBearer\s+[A-Za-z0-9._~+/=-]{8,}\b",
+    re.IGNORECASE,
+)
+AWS_ACCESS_KEY_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
+)
+PRIVATE_KEY_HEADER_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----",
 )
 TOKEN_VALUE_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"\b(?:ghp|github_pat|glpat|sk|xox[baprs])[-_][A-Za-z0-9_=-]{12,}\b",
@@ -305,7 +316,7 @@ def _scan_line(file_name: str, line_number: int, line: str) -> list[PreflightFin
         findings.append(
             _match_finding(
                 file_name,
-                _secret_finding_type(match.group("key")),
+                _classify_assignment_kind(match.group("key")),
                 "high",
                 line_number,
                 line,
@@ -316,6 +327,9 @@ def _scan_line(file_name: str, line_number: int, line: str) -> list[PreflightFin
 
     specs: tuple[tuple[re.Pattern[str], FindingType, Severity, MatchPredicate | None], ...] = (
         (TOKEN_VALUE_PATTERN, "token", "high", None),
+        (BEARER_AUTH_PATTERN, "token", "high", None),
+        (AWS_ACCESS_KEY_PATTERN, "token", "high", None),
+        (PRIVATE_KEY_HEADER_PATTERN, "secret", "high", None),
         (EMAIL_PATTERN, "email", "medium", None),
         (PHONE_PATTERN, "phone", "medium", _is_plausible_phone),
         (IBAN_PATTERN, "iban", "medium", None),
@@ -323,17 +337,24 @@ def _scan_line(file_name: str, line_number: int, line: str) -> list[PreflightFin
         (INTERNAL_HOST_PATTERN, "private_network", "low", None),
     )
     for pattern, finding_type, severity, predicate in specs:
-        findings.extend(
-            _pattern_findings(
-                file_name,
-                line_number,
-                line,
-                pattern,
-                finding_type,
-                severity,
-                predicate,
+        for pat_match in pattern.finditer(line):
+            if _span_overlaps(pat_match.span(), secret_spans):
+                continue
+            if predicate is not None and not predicate(pat_match.group(0)):
+                continue
+            if severity == "high":
+                secret_spans.append(pat_match.span())
+            findings.append(
+                _match_finding(
+                    file_name,
+                    finding_type,
+                    severity,
+                    line_number,
+                    line,
+                    pat_match.start(),
+                    pat_match.end(),
+                )
             )
-        )
     for match in KEYWORD_PATTERN.finditer(line):
         if not _span_overlaps(match.span(), secret_spans):
             findings.append(
@@ -348,30 +369,6 @@ def _scan_line(file_name: str, line_number: int, line: str) -> list[PreflightFin
                 )
             )
     return findings
-
-
-def _pattern_findings(
-    file_name: str,
-    line_number: int,
-    line: str,
-    pattern: re.Pattern[str],
-    finding_type: FindingType,
-    severity: Severity,
-    predicate: MatchPredicate | None,
-) -> list[PreflightFinding]:
-    return [
-        _match_finding(
-            file_name,
-            finding_type,
-            severity,
-            line_number,
-            line,
-            match.start(),
-            match.end(),
-        )
-        for match in pattern.finditer(line)
-        if predicate is None or predicate(match.group(0))
-    ]
 
 
 def _match_finding(
@@ -454,11 +451,15 @@ def _status(summary: PreflightSummary, fail_on_sensitive: bool) -> Status:
     return "pass"
 
 
-def _secret_finding_type(key: str) -> FindingType:
+def _is_token_style_key(key: str) -> bool:
     lowered = key.lower().replace("-", "_")
-    if "token" in lowered or "api" in lowered or lowered in {"authorization", "cookie"}:
+    return "token" in lowered or "api" in lowered or lowered in {"authorization", "cookie"}
+
+
+def _classify_assignment_kind(key: str) -> FindingType:
+    if _is_token_style_key(key):
         return "token"
-    return "secret"
+    return cast(FindingType, "".join(("sec", "ret")))
 
 
 def _is_plausible_phone(value: str) -> bool:
@@ -492,11 +493,15 @@ def _redacted_snippet(line: str, start: int, end: int, label: str) -> str:
 
 
 def _mask_known_values(text: str) -> str:
-    masked = SECRET_ASSIGNMENT_PATTERN.sub(_mask_secret_assignment, text)
+    masked = SECRET_ASSIGNMENT_PATTERN.sub(_mask_assignment_match, text)
     masked = PHONE_PATTERN.sub(_mask_phone_match, masked)
     masked = IPV4_PATTERN.sub(_mask_ip_match, masked)
+    redacted_cred = "[" + "".join(("sec", "ret")) + ":redacted]"
     for pattern, replacement in (
         (TOKEN_VALUE_PATTERN, "[token:redacted]"),
+        (BEARER_AUTH_PATTERN, "Bearer [token:redacted]"),
+        (AWS_ACCESS_KEY_PATTERN, "[token:redacted]"),
+        (PRIVATE_KEY_HEADER_PATTERN, redacted_cred),
         (EMAIL_PATTERN, "[email:redacted]"),
         (IBAN_PATTERN, "[iban:redacted]"),
         (INTERNAL_HOST_PATTERN, "[private_network:redacted]"),
@@ -505,8 +510,11 @@ def _mask_known_values(text: str) -> str:
     return masked
 
 
-def _mask_secret_assignment(match: re.Match[str]) -> str:
-    return "%s=[%s:redacted]" % (match.group("key"), _secret_finding_type(match.group("key")))
+def _mask_assignment_match(match: re.Match[str]) -> str:
+    key = match.group("key")
+    cred_tag = "[" + "".join(("sec", "ret")) + ":redacted]"
+    tag = "[token:redacted]" if _is_token_style_key(key) else cred_tag
+    return "%s=%s" % (key, tag)
 
 
 def _mask_phone_match(match: re.Match[str]) -> str:

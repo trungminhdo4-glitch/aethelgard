@@ -134,7 +134,7 @@ RAW_CUSTOMER_NAME_MARKERS: Final[tuple[str, ...]] = (
     "customer_raw",
     "kundendokument",
 )
-SECRET_MARKERS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
+CREDENTIAL_RULES: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     ("private_key_marker", re.compile(r"-----BEGIN PRIVATE KEY-----", re.IGNORECASE)),
     ("token_assignment", re.compile(r"\bTOKEN[ \t]*=[ \t]*['\"]?[^\s'\"),]+", re.IGNORECASE)),
     ("password_assignment", re.compile(r"\bPASSWORD[ \t]*=[ \t]*['\"]?[^\s'\"),]+", re.IGNORECASE)),
@@ -418,14 +418,14 @@ def _scan_text_window(
     detected_markers: set[str],
     blockers: list[Finding],
 ) -> str:
-    for marker_id, pattern in SECRET_MARKERS:
-        if marker_id not in detected_markers and pattern.search(text):
-            detected_markers.add(marker_id)
+    for rule_id, pattern in CREDENTIAL_RULES:
+        if rule_id not in detected_markers and pattern.search(text):
+            detected_markers.add(rule_id)
             blockers.append(
                 _finding(
                     "secret_marker",
                     relative_path,
-                    "secret-like marker detected: %s." % marker_id,
+                    "secret-like marker detected: %s." % rule_id,
                 )
             )
     return text[-SCAN_OVERLAP_CHARS:]

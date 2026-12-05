@@ -17,6 +17,7 @@ TRUST_BUNDLE_MANIFEST_NAME: Final[str] = "manifest.json"
 TRUST_BUNDLE_EVIDENCE_INDEX_NAME: Final[str] = "evidence_index.json"
 TRUST_BUNDLE_QUESTIONNAIRE_SUMMARY_NAME: Final[str] = "questionnaire_summary.json"
 TRUST_BUNDLE_SUPPLIER_RISK_SUMMARY_NAME: Final[str] = "supplier_risk_summary.json"
+TRUST_BUNDLE_SBOM_DIFF_SUMMARY_NAME: Final[str] = "sbom_diff_summary.json"
 TRUST_BUNDLE_README_NAME: Final[str] = "README.md"
 TRUST_BUNDLE_FILES: Final[tuple[str, ...]] = (
     TRUST_BUNDLE_MANIFEST_NAME,
@@ -69,42 +70,59 @@ def build_trust_bundle_preview(
     supplier_risk_path: Path | str,
     questionnaire_path: Path | str,
     out_dir: Path | str,
+    *,
+    sbom_diff_path: Path | str | None = None,
 ) -> dict[str, object]:
     """Build a deterministic metadata-only trust bundle preview directory."""
     evidence_path = Path(evidence_store_path)
     supplier_path = Path(supplier_risk_path)
     questionnaire_report_path = Path(questionnaire_path)
+    sbom_delta_path = Path(sbom_diff_path) if sbom_diff_path is not None else None
     output_path = Path(out_dir)
-    _guard_sources_outside_output(
-        (evidence_path, supplier_path, questionnaire_report_path),
-        output_path,
-    )
+    guarded_sources: list[Path] = [evidence_path, supplier_path, questionnaire_report_path]
+    if sbom_delta_path is not None:
+        guarded_sources.append(sbom_delta_path)
+    _guard_sources_outside_output(guarded_sources, output_path)
     evidence_store = load_evidence_store(evidence_path)
     supplier_risk = _read_json(supplier_path, "supplier risk report")
     questionnaire = _read_json(questionnaire_report_path, "questionnaire report")
+    sbom_diff_summary = (
+        _build_sbom_diff_summary(_read_json(sbom_delta_path, "sbom diff report"))
+        if sbom_delta_path is not None
+        else None
+    )
     source_hashes = _build_source_hashes(
         evidence_store_path=evidence_path,
         supplier_risk_path=supplier_path,
         questionnaire_path=questionnaire_report_path,
+        sbom_diff_path=sbom_delta_path,
     )
 
     evidence_index = _build_evidence_index(evidence_store.evidence)
     questionnaire_summary = _build_questionnaire_summary(questionnaire)
     supplier_risk_summary = _build_supplier_risk_summary(supplier_risk)
-    readme = _render_readme()
+    readme = _render_readme(include_sbom_diff=sbom_diff_summary is not None)
     manifest = _build_manifest(
         evidence_index=evidence_index,
         questionnaire_summary=questionnaire_summary,
         supplier_risk_summary=supplier_risk_summary,
+        sbom_diff_summary=sbom_diff_summary,
         readme=readme,
         source_hashes=source_hashes,
     )
 
-    _prepare_output_dir(output_path)
+    expected_files = (
+        (*TRUST_BUNDLE_FILES[:-1], TRUST_BUNDLE_SBOM_DIFF_SUMMARY_NAME, TRUST_BUNDLE_README_NAME)
+        if sbom_diff_summary is not None
+        else TRUST_BUNDLE_FILES
+    )
+    _prepare_output_dir(output_path, expected_files=expected_files)
     _write_json(output_path / TRUST_BUNDLE_MANIFEST_NAME, manifest)
     _write_json(output_path / TRUST_BUNDLE_EVIDENCE_INDEX_NAME, evidence_index)
     _write_json(output_path / TRUST_BUNDLE_QUESTIONNAIRE_SUMMARY_NAME, questionnaire_summary)
     _write_json(output_path / TRUST_BUNDLE_SUPPLIER_RISK_SUMMARY_NAME, supplier_risk_summary)
+    if sbom_diff_summary is not None:
+        _write_json(output_path / TRUST_BUNDLE_SBOM_DIFF_SUMMARY_NAME, sbom_diff_summary)
     _write_text(output_path / TRUST_BUNDLE_README_NAME, readme)
     return manifest
 
@@ -242,22 +260,68 @@ def _build_supplier_risk_summary(report: Mapping[str, object]) -> dict[str, obje
     }
 
 
+def _build_sbom_diff_summary(report: Mapping[str, object]) -> dict[str, object]:
+    base = cast(Mapping[str, object], report.get("base", {}))
+    current = cast(Mapping[str, object], report.get("current", {}))
+    summary = cast(Mapping[str, object], report.get("summary", {}))
+    if not isinstance(summary, Mapping) or "added_count" not in summary:
+        raise TrustBundleError("sbom diff report is missing a valid summary object")
+    return {
+        "schema_version": TRUST_BUNDLE_SCHEMA_VERSION,
+        "base_inventory_id": str(base.get("inventory_id", "")),
+        "base_sbom_sha256": str(base.get("sbom_sha256", "")),
+        "current_inventory_id": str(current.get("inventory_id", "")),
+        "current_sbom_sha256": str(current.get("sbom_sha256", "")),
+        "summary": {
+            "base_component_count": int(cast(int, summary.get("base_component_count", 0))),
+            "current_component_count": int(cast(int, summary.get("current_component_count", 0))),
+            "component_count_delta": int(cast(int, summary.get("component_count_delta", 0))),
+            "added_count": int(cast(int, summary.get("added_count", 0))),
+            "removed_count": int(cast(int, summary.get("removed_count", 0))),
+            "version_changed_count": int(cast(int, summary.get("version_changed_count", 0))),
+            "license_changed_count": int(cast(int, summary.get("license_changed_count", 0))),
+            "checksum_changed_count": int(cast(int, summary.get("checksum_changed_count", 0))),
+            "unchanged_count": int(cast(int, summary.get("unchanged_count", 0))),
+            "removed_license_count": int(cast(int, summary.get("removed_license_count", 0))),
+            "has_removed_licenses": bool(summary.get("has_removed_licenses", False)),
+            "has_checksum_changes": bool(summary.get("has_checksum_changes", False)),
+            "new_gap_count": int(cast(int, summary.get("new_gap_count", 0))),
+            "resolved_gap_count": int(cast(int, summary.get("resolved_gap_count", 0))),
+            "has_new_gaps": bool(summary.get("has_new_gaps", False)),
+        },
+        "disclaimer": str(report.get("disclaimer", "")),
+    }
+
+
 def _build_manifest(
     *,
     evidence_index: Mapping[str, object],
     questionnaire_summary: Mapping[str, object],
     supplier_risk_summary: Mapping[str, object],
+    sbom_diff_summary: Mapping[str, object] | None = None,
     readme: str,
     source_hashes: Mapping[str, str],
 ) -> dict[str, object]:
+    included_sections = (
+        (*TRUST_BUNDLE_INCLUDED_SECTIONS[:-1], "sbom_diff_summary", "readme")
+        if sbom_diff_summary is not None
+        else TRUST_BUNDLE_INCLUDED_SECTIONS
+    )
+    files = (
+        (*TRUST_BUNDLE_FILES[:-1], TRUST_BUNDLE_SBOM_DIFF_SUMMARY_NAME, TRUST_BUNDLE_README_NAME)
+        if sbom_diff_summary is not None
+        else TRUST_BUNDLE_FILES
+    )
     payloads: dict[str, object] = {
         TRUST_BUNDLE_EVIDENCE_INDEX_NAME: evidence_index,
         TRUST_BUNDLE_QUESTIONNAIRE_SUMMARY_NAME: questionnaire_summary,
         TRUST_BUNDLE_SUPPLIER_RISK_SUMMARY_NAME: supplier_risk_summary,
         TRUST_BUNDLE_README_NAME: readme,
-        "included_sections": TRUST_BUNDLE_INCLUDED_SECTIONS,
+        "included_sections": included_sections,
         "source_hashes": source_hashes,
     }
+    if sbom_diff_summary is not None:
+        payloads[TRUST_BUNDLE_SBOM_DIFF_SUMMARY_NAME] = sbom_diff_summary
     digest = _canonical_hash(payloads)
     return {
         "bundle_schema_version": TRUST_BUNDLE_SCHEMA_VERSION,
@@ -265,8 +329,8 @@ def _build_manifest(
         "bundle_type": "trust_bundle_preview",
         "bundle_id": "TB-%s" % digest[:TRUST_BUNDLE_ID_HASH_CHARS],
         "tool_version": __version__,
-        "files": TRUST_BUNDLE_FILES,
-        "included_sections": TRUST_BUNDLE_INCLUDED_SECTIONS,
+        "files": files,
+        "included_sections": included_sections,
         "source_hashes": dict(source_hashes),
         "content_sha256": digest,
     }
@@ -277,26 +341,35 @@ def _build_source_hashes(
     evidence_store_path: Path,
     supplier_risk_path: Path,
     questionnaire_path: Path,
+    sbom_diff_path: Path | None = None,
 ) -> dict[str, str]:
-    return {
+    hashes = {
         "evidence_store": _file_sha256(evidence_store_path, "evidence store"),
         "supplier_risk": _file_sha256(supplier_risk_path, "supplier risk report"),
         "questionnaire": _file_sha256(questionnaire_path, "questionnaire report"),
     }
+    if sbom_diff_path is not None:
+        hashes["sbom_diff"] = _file_sha256(sbom_diff_path, "sbom diff report")
+    return hashes
 
 
 def _status_counts(counter: Counter[str]) -> dict[str, int]:
     return {status: counter.get(status, 0) for status in sorted(TRUST_BUNDLE_STATUSES)}
 
 
-def _prepare_output_dir(path: Path) -> None:
+def _prepare_output_dir(
+    path: Path,
+    *,
+    expected_files: Sequence[str] = TRUST_BUNDLE_FILES,
+) -> None:
     if path.exists() and not path.is_dir():
         raise TrustBundleError("trust bundle output path must be a directory")
+    allowed = set(expected_files)
     if path.exists():
         unexpected = sorted(
             child.name
             for child in path.iterdir()
-            if child.is_dir() or child.name not in TRUST_BUNDLE_FILES
+            if child.is_dir() or child.name not in allowed
         )
         if unexpected:
             raise TrustBundleError(
@@ -381,7 +454,15 @@ def _write_text(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def _render_readme() -> str:
+def _render_readme(*, include_sbom_diff: bool = False) -> str:
+    file_lines = [
+        "- manifest.json",
+        "- evidence_index.json",
+        "- questionnaire_summary.json",
+        "- supplier_risk_summary.json",
+    ]
+    if include_sbom_diff:
+        file_lines.append("- sbom_diff_summary.json")
     return "\n".join(
         (
             "# AethelGard Trust Bundle Preview",
@@ -389,10 +470,7 @@ def _render_readme() -> str:
             "This preview contains only metadata selected for review handover.",
             "",
             "Included files:",
-            "- manifest.json",
-            "- evidence_index.json",
-            "- questionnaire_summary.json",
-            "- supplier_risk_summary.json",
+            *file_lines,
             "",
             "Status values are limited to accepted, reviewed, needs_evidence, "
             "needs_review, not_assessed, and rejected.",
