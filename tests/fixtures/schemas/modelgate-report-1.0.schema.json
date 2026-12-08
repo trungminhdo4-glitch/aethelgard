@@ -1,0 +1,183 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/trungminhdo4-glitch/modelgate/schema/report-1.0.schema.json",
+  "title": "ModelGate JSON report, schema_version 1.0",
+  "description": "Producer contract of `modelgate check --format json`. additionalProperties=false describes what this producer emits; consumers should still ignore unknown fields so that additive minor changes stay compatible. A report that validates is not proof that a scan ran or was untampered.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "tool", "repo", "analysis", "trust_remote_code", "findings", "summary"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "homepage", "license", "mode"],
+      "properties": {
+        "name": {"const": "modelgate"},
+        "version": {"type": "string", "minLength": 1},
+        "homepage": {"type": "string"},
+        "license": {"type": "string"},
+        "mode": {"const": "static-read-only"}
+      }
+    },
+    "repo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "url", "revision"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "type": {"enum": ["model", "dataset"]},
+        "url": {"type": "string"},
+        "revision": {"type": "string", "minLength": 1},
+        "pinned_revision": {"type": "string"}
+      }
+    },
+    "analysis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["generated_at", "analyzed_files"],
+      "properties": {
+        "generated_at": {"type": "string", "format": "date-time"},
+        "analyzed_files": {"type": ["array", "null"], "items": {"type": "string"}},
+        "auto_map_targets": {"type": "array", "items": {"type": "string"}},
+        "scan_coverage": {"$ref": "#/definitions/coverage"}
+      }
+    },
+    "trust_remote_code": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["config_flag", "auto_map_count", "card_mentions", "dataset_scripts"],
+      "properties": {
+        "config_flag": {"type": "boolean"},
+        "auto_map_count": {"type": "integer", "minimum": 0},
+        "card_mentions": {"type": "integer", "minimum": 0},
+        "dataset_scripts": {"type": "boolean"}
+      }
+    },
+    "findings": {"type": ["array", "null"], "items": {"$ref": "#/definitions/finding"}},
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["info", "low", "medium", "high", "critical", "worst", "fail_on", "exit_code"],
+      "properties": {
+        "info": {"type": "integer", "minimum": 0},
+        "low": {"type": "integer", "minimum": 0},
+        "medium": {"type": "integer", "minimum": 0},
+        "high": {"type": "integer", "minimum": 0},
+        "critical": {"type": "integer", "minimum": 0},
+        "worst": {"enum": ["none", "info", "low", "medium", "high", "critical"]},
+        "fail_on": {"$ref": "#/definitions/severity"},
+        "exit_code": {"enum": [0, 1]}
+      }
+    },
+    "delta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pinned_revision", "current_revision"],
+      "properties": {
+        "pinned_revision": {"type": "string"},
+        "current_revision": {"type": "string"},
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "change"],
+            "properties": {"path": {"type": "string"}, "change": {"type": "string"}}
+          }
+        },
+        "new_findings": {"type": "array", "items": {"$ref": "#/definitions/finding"}},
+        "resolved_findings": {
+          "description": "Legacy name of the pin delta: findings no longer reported at the current revision. Not proof of remediation.",
+          "type": "array",
+          "items": {"$ref": "#/definitions/finding"}
+        }
+      }
+    }
+  },
+  "definitions": {
+    "severity": {"enum": ["info", "low", "medium", "high", "critical"]},
+    "coverageState": {"enum": ["full", "partial", "unsupported", "not_checked", "failed", "unknown"]},
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule", "severity", "title", "message", "remediation"],
+      "properties": {
+        "rule": {"type": "string", "pattern": "^MG-[A-Z]+-[0-9]{3}$"},
+        "severity": {"$ref": "#/definitions/severity"},
+        "title": {"type": "string"},
+        "message": {"type": "string"},
+        "file": {"type": "string"},
+        "line": {"type": "integer", "minimum": 1},
+        "evidence": {"type": "string"},
+        "remediation": {"type": "string"},
+        "references": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total_tree_files", "python_files_discovered", "python_files_analyzed", "python_files_skipped",
+        "auto_map_entries_total", "auto_map_targets_checked", "auto_map_unverified", "complete"
+      ],
+      "properties": {
+        "total_tree_files": {"type": "integer", "minimum": 0},
+        "python_files_discovered": {"type": "integer", "minimum": 0},
+        "python_files_analyzed": {"type": "integer", "minimum": 0},
+        "python_files_skipped": {"type": "integer", "minimum": 0},
+        "auto_map_entries_total": {"type": "integer", "minimum": 0},
+        "auto_map_targets_checked": {"type": "integer", "minimum": 0},
+        "auto_map_unverified": {"type": "integer", "minimum": 0},
+        "complete": {"type": "boolean"},
+        "unverified_reasons": {"type": "array", "items": {"type": "string"}},
+        "unsupported_artifacts": {"type": "integer", "minimum": 0},
+        "status_counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "full": {"type": "integer", "minimum": 0},
+            "partial": {"type": "integer", "minimum": 0},
+            "unsupported": {"type": "integer", "minimum": 0},
+            "not_checked": {"type": "integer", "minimum": 0},
+            "failed": {"type": "integer", "minimum": 0},
+            "unknown": {"type": "integer", "minimum": 0}
+          }
+        },
+        "rule_families": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["family", "rule_ids", "status", "reason", "in_scope", "checked"],
+            "properties": {
+              "family": {"type": "string"},
+              "rule_ids": {"type": ["array", "null"], "items": {"type": "string"}},
+              "status": {"$ref": "#/definitions/coverageState"},
+              "reason": {"type": "string"},
+              "in_scope": {"type": "integer", "minimum": 0},
+              "checked": {"type": "integer", "minimum": 0}
+            }
+          }
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "status", "reason"],
+            "properties": {
+              "path": {"type": "string"},
+              "status": {"$ref": "#/definitions/coverageState"},
+              "reason": {"type": "string"},
+              "rules": {"type": "array", "items": {"type": "string"}},
+              "format": {"type": "string"},
+              "risk_note": {"type": "string"}
+            }
+          }
+        },
+        "scope": {"type": "string"}
+      }
+    }
+  }
+}
