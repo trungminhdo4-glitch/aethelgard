@@ -1,0 +1,315 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "modelgate",
+          "informationUri": "https://github.com/trungminhdo4-glitch/modelgate",
+          "version": "dev",
+          "rules": [
+            {
+              "id": "MG-CMD-002",
+              "name": "Shell_command_execution_via_subprocess",
+              "shortDescription": {
+                "text": "Shell command execution via subprocess"
+              },
+              "help": {
+                "text": "Remove subprocess calls from model code, or vendor and review the file before enabling trust_remote_code."
+              },
+              "helpUri": "https://cwe.mitre.org/data/definitions/78.html"
+            },
+            {
+              "id": "MG-TRUST-001",
+              "name": "config_json_sets_trust_remote_code",
+              "shortDescription": {
+                "text": "config.json sets trust_remote_code"
+              },
+              "help": {
+                "text": "Only proceed after reviewing every referenced Python file, or pin and vendor them."
+              },
+              "helpUri": "https://huggingface.co/docs/hub/trust-remote-code"
+            },
+            {
+              "id": "MG-TRUST-002",
+              "name": "auto_map_exposes_remote_code_extension_points",
+              "shortDescription": {
+                "text": "auto_map exposes remote code extension points"
+              },
+              "help": {
+                "text": "Review the referenced files (ModelGate does this statically) before loading with trust_remote_code."
+              },
+              "helpUri": "https://huggingface.co/docs/hub/trust-remote-code"
+            },
+            {
+              "id": "MG-TRUST-003",
+              "name": "Model_card_documents_trust_remote_code_usage",
+              "shortDescription": {
+                "text": "Model card documents trust_remote_code usage"
+              },
+              "help": {
+                "text": "Treat the card's usage snippet as an instruction to run third-party code; review first."
+              },
+              "helpUri": "https://huggingface.co/docs/hub/trust-remote-code"
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "MG-CMD-002",
+          "level": "error",
+          "message": {
+            "text": "Shell command execution via subprocess: Shell command execution via subprocess: 1 occurrence(s) in this file. (CRITICAL)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modeling_demo.py"
+                },
+                "region": {
+                  "startLine": 8
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "modelgate/v1": "5d0675a74c95694b"
+          },
+          "properties": {
+            "severity": "critical"
+          }
+        },
+        {
+          "ruleId": "MG-TRUST-001",
+          "level": "warning",
+          "message": {
+            "text": "config.json sets trust_remote_code: The repository configuration enables trust_remote_code, which opts into importing repository Python code. (MEDIUM)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "config.json"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "modelgate/v1": "9125fb7c6496bcd0"
+          },
+          "properties": {
+            "severity": "medium"
+          }
+        },
+        {
+          "ruleId": "MG-TRUST-002",
+          "level": "warning",
+          "message": {
+            "text": "auto_map exposes remote code extension points: auto_map defines 1 entry point(s): AutoModel -\u003e modeling_demo.DemoModel (MEDIUM)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "config.json"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "modelgate/v1": "a9a6878f173056e1"
+          },
+          "properties": {
+            "severity": "medium"
+          }
+        },
+        {
+          "ruleId": "MG-TRUST-003",
+          "level": "note",
+          "message": {
+            "text": "Model card documents trust_remote_code usage: README mentions trust_remote_code=true 1 time(s). (LOW)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "README.md"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "modelgate/v1": "52e4c2a1cd886a64"
+          },
+          "properties": {
+            "severity": "low"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "endTimeUtc": "2026-12-08T18:50:50.9219987Z",
+          "properties": {
+            "exitCode": "1",
+            "failOn": "high",
+            "mode": "static-read-only",
+            "repo_id": "demo/model",
+            "repository": "https://huggingface.co/demo/model",
+            "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        }
+      ],
+      "properties": {
+        "repo_id": "demo/model",
+        "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "scan_coverage": {
+          "total_tree_files": 6,
+          "python_files_discovered": 2,
+          "python_files_analyzed": 1,
+          "python_files_skipped": 0,
+          "auto_map_entries_total": 1,
+          "auto_map_targets_checked": 1,
+          "auto_map_unverified": 0,
+          "complete": true,
+          "unsupported_artifacts": 2,
+          "status_counts": {
+            "failed": 0,
+            "full": 2,
+            "not_checked": 1,
+            "partial": 1,
+            "unknown": 0,
+            "unsupported": 2
+          },
+          "rule_families": [
+            {
+              "family": "python_patterns",
+              "rule_ids": [
+                "MG-CMD-001",
+                "MG-CMD-002",
+                "MG-EXEC-001",
+                "MG-EXEC-002",
+                "MG-EXEC-003",
+                "MG-ENC-001",
+                "MG-ENC-002",
+                "MG-NET-001",
+                "MG-NET-002",
+                "MG-NET-003",
+                "MG-DESER-001",
+                "MG-DESER-002",
+                "MG-LIB-001"
+              ],
+              "status": "full",
+              "reason": "all in-scope Python targets analysed",
+              "in_scope": 1,
+              "checked": 1
+            },
+            {
+              "family": "trust_config",
+              "rule_ids": [
+                "MG-TRUST-001",
+                "MG-TRUST-002",
+                "MG-CFG-001",
+                "MG-CFG-002"
+              ],
+              "status": "full",
+              "reason": "config.json parsed",
+              "in_scope": 1,
+              "checked": 1
+            },
+            {
+              "family": "auto_map_resolution",
+              "rule_ids": [
+                "MG-MISS-001",
+                "MG-AUTO-001"
+              ],
+              "status": "full",
+              "reason": "every auto_map entry resolved to an analysed file",
+              "in_scope": 1,
+              "checked": 1
+            },
+            {
+              "family": "model_card",
+              "rule_ids": [
+                "MG-TRUST-003"
+              ],
+              "status": "partial",
+              "reason": "mention count only, no content review",
+              "in_scope": 1,
+              "checked": 1
+            },
+            {
+              "family": "revision_pin",
+              "rule_ids": [
+                "MG-PIN-001",
+                "MG-PIN-002",
+                "MG-PIN-003"
+              ],
+              "status": "not_checked",
+              "reason": "no --pin given",
+              "in_scope": 0,
+              "checked": 0
+            },
+            {
+              "family": "model_weights",
+              "rule_ids": [],
+              "status": "unsupported",
+              "reason": "serialized model files present; ModelGate has no rule for their content",
+              "in_scope": 2,
+              "checked": 0
+            }
+          ],
+          "artifacts": [
+            {
+              "path": "README.md",
+              "status": "partial",
+              "reason": "only trust_remote_code mentions are counted; the card is not reviewed",
+              "rules": [
+                "model_card"
+              ]
+            },
+            {
+              "path": "config.json",
+              "status": "full",
+              "reason": "trust_remote_code flag and auto_map entries checked",
+              "rules": [
+                "trust_config"
+              ]
+            },
+            {
+              "path": "model.safetensors",
+              "status": "unsupported",
+              "reason": "serialized model format is not inspected by ModelGate",
+              "format": "safetensors",
+              "risk_note": "safetensors is designed not to execute code on load; header and tensor content are not inspected"
+            },
+            {
+              "path": "modeling_demo.py",
+              "status": "full",
+              "reason": "static Python pattern rules ran on the full file",
+              "rules": [
+                "python_patterns"
+              ]
+            },
+            {
+              "path": "pytorch_model.bin",
+              "status": "unsupported",
+              "reason": "serialized model format is not inspected by ModelGate",
+              "format": "pickle-family",
+              "risk_note": "pickle-based formats can execute code when loaded; ModelGate does not inspect them (use a pickle scanner or prefer safetensors)"
+            },
+            {
+              "path": "utils_extra.py",
+              "status": "not_checked",
+              "reason": "Python file not referenced by auto_map; it may still be imported by a referenced file"
+            }
+          ],
+          "scope": "complete=true means every supported static check ran on the in-scope files (config.json, README.md, auto_map targets / dataset scripts). It is not a statement that the repository is safe: files marked unsupported or not_checked were not inspected."
+        }
+      }
+    }
+  ]
+}
