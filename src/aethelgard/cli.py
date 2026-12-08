@@ -72,6 +72,12 @@ from aethelgard.ml_baselines.model_registry import write_json as write_ml_json
 from aethelgard.ml_baselines.severity import SeverityError, rank_findings
 from aethelgard.ml_baselines.simhash import SimHashError, detect_near_duplicates
 from aethelgard.ml_baselines.weak_labels import write_weak_labels_jsonl
+from aethelgard.modelgate_ingest import (
+    ModelGateIngestError,
+    diff_modelgate_snapshots,
+    ingest_modelgate_snapshot,
+    render_delta_markdown,
+)
 from aethelgard.pii_classification import (
     PiiClassificationError,
     guard_shareable_text,
@@ -701,6 +707,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="Exit with code 1 when gate_status is gate_failed.",
     )
 
+    mg_diff_parser = subparsers.add_parser(
+        "modelgate-diff",
+        help="Compare two ModelGate JSON/SARIF reports (and optional CycloneDX 1.6 SBOMs) offline.",
+    )
+    mg_diff_parser.add_argument("--baseline", required=True, type=Path, help="Baseline ModelGate JSON or SARIF report.")
+    mg_diff_parser.add_argument("--current", required=True, type=Path, help="Current ModelGate JSON or SARIF report.")
+    mg_diff_parser.add_argument("--baseline-sbom", type=Path, default=None, help="Optional baseline CycloneDX 1.6 SBOM.")
+    mg_diff_parser.add_argument("--current-sbom", type=Path, default=None, help="Optional current CycloneDX 1.6 SBOM.")
+    mg_diff_parser.add_argument(
+        "--format",
+        choices=("json", "markdown"),
+        default="json",
+        help="Output format: json (machine-readable) or markdown (human pre-review).",
+    )
+    mg_diff_parser.add_argument("--out", type=Path, default=None, help="Optional output file (defaults to stdout).")
+    mg_diff_parser.add_argument(
+        "--allow-repo-mismatch",
+        action="store_true",
+        help="Allow comparing reports from different model repositories (emits warning instead of failing).",
+    )
+
     public_data_parser = subparsers.add_parser(
         "public-data",
         help="Validate committed public reference fixtures without network access.",
@@ -1136,6 +1163,7 @@ def main(argv: list[str] | None = None) -> int:
         "evidence",
         "trust-bundle",
         "sbom",
+        "modelgate-diff",
         "public-data",
         "benchmark",
         "datagate",
@@ -1162,6 +1190,7 @@ def _run_local_workflow(args: argparse.Namespace) -> int:
         "evidence": _run_evidence,
         "trust-bundle": _run_trust_bundle,
         "sbom": _run_sbom,
+        "modelgate-diff": _run_modelgate_diff,
         "public-data": _run_public_data,
         "benchmark": _run_benchmark,
         "datagate": _run_datagate,
@@ -1177,6 +1206,33 @@ def _run_local_workflow(args: argparse.Namespace) -> int:
     if handler is not None:
         return handler(args)
     raise ReviewApplyError("unknown local workflow command: %s" % args.command)
+
+
+def _run_modelgate_diff(args: argparse.Namespace) -> int:
+    try:
+        baseline = ingest_modelgate_snapshot(args.baseline, args.baseline_sbom)
+        current = ingest_modelgate_snapshot(args.current, args.current_sbom)
+        delta = diff_modelgate_snapshots(
+            baseline,
+            current,
+            allow_repo_mismatch=bool(args.allow_repo_mismatch),
+        )
+    except (ModelGateIngestError, SbomError) as exc:
+        print(f"modelgate-diff error: {exc}", file=sys.stderr)
+        return EXIT_C_SCRM_ERROR
+
+    rendered = (
+        render_delta_markdown(delta)
+        if args.format == "markdown"
+        else json.dumps(delta, indent=2, sort_keys=True) + "\n"
+    )
+    out_path = cast(Path | None, args.out)
+    if out_path is not None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(rendered, encoding="utf-8")
+    else:
+        sys.stdout.write(rendered)
+    return 0
 
 
 def _run_pilot(args: argparse.Namespace) -> int:
