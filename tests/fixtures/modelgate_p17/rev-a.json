@@ -1,0 +1,209 @@
+{
+  "schema_version": "1.0",
+  "tool": {
+    "name": "modelgate",
+    "version": "dev",
+    "homepage": "https://github.com/trungminhdo4-glitch/modelgate",
+    "license": "Apache-2.0",
+    "mode": "static-read-only"
+  },
+  "repo": {
+    "id": "demo/model",
+    "type": "model",
+    "url": "https://huggingface.co/demo/model",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "analysis": {
+    "generated_at": "2026-12-08T18:50:50.7330765Z",
+    "analyzed_files": [
+      "modeling_demo.py"
+    ],
+    "auto_map_targets": [
+      "modeling_demo.py"
+    ],
+    "scan_coverage": {
+      "total_tree_files": 4,
+      "python_files_discovered": 1,
+      "python_files_analyzed": 1,
+      "python_files_skipped": 0,
+      "auto_map_entries_total": 1,
+      "auto_map_targets_checked": 1,
+      "auto_map_unverified": 0,
+      "complete": true,
+      "unsupported_artifacts": 1,
+      "status_counts": {
+        "failed": 0,
+        "full": 2,
+        "not_checked": 0,
+        "partial": 1,
+        "unknown": 0,
+        "unsupported": 1
+      },
+      "rule_families": [
+        {
+          "family": "python_patterns",
+          "rule_ids": [
+            "MG-CMD-001",
+            "MG-CMD-002",
+            "MG-EXEC-001",
+            "MG-EXEC-002",
+            "MG-EXEC-003",
+            "MG-ENC-001",
+            "MG-ENC-002",
+            "MG-NET-001",
+            "MG-NET-002",
+            "MG-NET-003",
+            "MG-DESER-001",
+            "MG-DESER-002",
+            "MG-LIB-001"
+          ],
+          "status": "full",
+          "reason": "all in-scope Python targets analysed",
+          "in_scope": 1,
+          "checked": 1
+        },
+        {
+          "family": "trust_config",
+          "rule_ids": [
+            "MG-TRUST-001",
+            "MG-TRUST-002",
+            "MG-CFG-001",
+            "MG-CFG-002"
+          ],
+          "status": "full",
+          "reason": "config.json parsed",
+          "in_scope": 1,
+          "checked": 1
+        },
+        {
+          "family": "auto_map_resolution",
+          "rule_ids": [
+            "MG-MISS-001",
+            "MG-AUTO-001"
+          ],
+          "status": "full",
+          "reason": "every auto_map entry resolved to an analysed file",
+          "in_scope": 1,
+          "checked": 1
+        },
+        {
+          "family": "model_card",
+          "rule_ids": [
+            "MG-TRUST-003"
+          ],
+          "status": "partial",
+          "reason": "mention count only, no content review",
+          "in_scope": 1,
+          "checked": 1
+        },
+        {
+          "family": "revision_pin",
+          "rule_ids": [
+            "MG-PIN-001",
+            "MG-PIN-002",
+            "MG-PIN-003"
+          ],
+          "status": "not_checked",
+          "reason": "no --pin given",
+          "in_scope": 0,
+          "checked": 0
+        },
+        {
+          "family": "model_weights",
+          "rule_ids": [],
+          "status": "unsupported",
+          "reason": "serialized model files present; ModelGate has no rule for their content",
+          "in_scope": 1,
+          "checked": 0
+        }
+      ],
+      "artifacts": [
+        {
+          "path": "README.md",
+          "status": "partial",
+          "reason": "only trust_remote_code mentions are counted; the card is not reviewed",
+          "rules": [
+            "model_card"
+          ]
+        },
+        {
+          "path": "config.json",
+          "status": "full",
+          "reason": "trust_remote_code flag and auto_map entries checked",
+          "rules": [
+            "trust_config"
+          ]
+        },
+        {
+          "path": "model.safetensors",
+          "status": "unsupported",
+          "reason": "serialized model format is not inspected by ModelGate",
+          "format": "safetensors",
+          "risk_note": "safetensors is designed not to execute code on load; header and tensor content are not inspected"
+        },
+        {
+          "path": "modeling_demo.py",
+          "status": "full",
+          "reason": "static Python pattern rules ran on the full file",
+          "rules": [
+            "python_patterns"
+          ]
+        }
+      ],
+      "scope": "complete=true means every supported static check ran on the in-scope files (config.json, README.md, auto_map targets / dataset scripts). It is not a statement that the repository is safe: files marked unsupported or not_checked were not inspected."
+    }
+  },
+  "trust_remote_code": {
+    "config_flag": false,
+    "auto_map_count": 1,
+    "card_mentions": 1,
+    "dataset_scripts": false
+  },
+  "findings": [
+    {
+      "rule": "MG-NET-002",
+      "severity": "medium",
+      "title": "Outbound network client usage",
+      "message": "Outbound network client usage: 1 occurrence(s) in this file.",
+      "file": "modeling_demo.py",
+      "line": 8,
+      "evidence": "return urllib.request.urlopen(\"https://example.invalid/card\")",
+      "remediation": "Confirm the network access is required for model operation; prefer offline artifacts.",
+      "references": [
+        "https://attack.mitre.org/techniques/T1095/"
+      ]
+    },
+    {
+      "rule": "MG-TRUST-002",
+      "severity": "medium",
+      "title": "auto_map exposes remote code extension points",
+      "message": "auto_map defines 1 entry point(s): AutoModel -\u003e modeling_demo.DemoModel",
+      "file": "config.json",
+      "remediation": "Review the referenced files (ModelGate does this statically) before loading with trust_remote_code.",
+      "references": [
+        "https://huggingface.co/docs/hub/trust-remote-code"
+      ]
+    },
+    {
+      "rule": "MG-TRUST-003",
+      "severity": "low",
+      "title": "Model card documents trust_remote_code usage",
+      "message": "README mentions trust_remote_code=true 1 time(s).",
+      "file": "README.md",
+      "remediation": "Treat the card's usage snippet as an instruction to run third-party code; review first.",
+      "references": [
+        "https://huggingface.co/docs/hub/trust-remote-code"
+      ]
+    }
+  ],
+  "summary": {
+    "info": 0,
+    "low": 1,
+    "medium": 2,
+    "high": 0,
+    "critical": 0,
+    "worst": "medium",
+    "fail_on": "high",
+    "exit_code": 0
+  }
+}

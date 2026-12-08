@@ -1,0 +1,226 @@
+[
+  {
+    "id": "MG-CMD-001",
+    "title": "Shell command execution via the os module",
+    "severity": "critical",
+    "remediation": "Remove OS command execution from model code, or vendor and review the file before enabling trust_remote_code.",
+    "references": [
+      "https://cwe.mitre.org/data/definitions/78.html",
+      "https://attack.mitre.org/techniques/T1059/006/"
+    ],
+    "keywords": [
+      "os.system(",
+      "os.popen(",
+      "os.exec"
+    ],
+    "attack": [
+      "attack.t1059.006"
+    ]
+  },
+  {
+    "id": "MG-CMD-002",
+    "title": "Shell command execution via subprocess",
+    "severity": "critical",
+    "remediation": "Remove subprocess calls from model code, or vendor and review the file before enabling trust_remote_code.",
+    "references": [
+      "https://cwe.mitre.org/data/definitions/78.html",
+      "https://attack.mitre.org/techniques/T1059/006/"
+    ],
+    "keywords": [
+      "subprocess.Popen(",
+      "subprocess.run(",
+      "subprocess.check_output("
+    ],
+    "attack": [
+      "attack.t1059.006"
+    ]
+  },
+  {
+    "id": "MG-DESER-001",
+    "title": "Unsafe deserialization (pickle/marshal/shelve)",
+    "severity": "high",
+    "remediation": "Pickle-family loaders can execute arbitrary code from the file. Load weights with safe formats or verify signatures first.",
+    "references": [
+      "https://cwe.mitre.org/data/definitions/502.html"
+    ],
+    "keywords": [
+      "pickle.loads(",
+      "pickle.load(",
+      "marshal.loads(",
+      "marshal.load(",
+      "joblib.load(",
+      "dill.load(",
+      "shelve.open("
+    ],
+    "attack": [
+      "attack.t1562.001"
+    ]
+  },
+  {
+    "id": "MG-DESER-002",
+    "title": "torch.load without safe weights loading",
+    "severity": "medium",
+    "remediation": "Call torch.load(..., weights_only=True) so pickled code paths are not reachable.",
+    "references": [
+      "https://cwe.mitre.org/data/definitions/502.html"
+    ],
+    "keywords": [
+      "torch.load("
+    ],
+    "attack": [
+      "attack.t1562.001"
+    ]
+  },
+  {
+    "id": "MG-ENC-001",
+    "title": "Base64 payload decoding",
+    "severity": "high",
+    "remediation": "Review the decoded blob. Encoded payloads inside remote model code are a documented malware pattern.",
+    "references": [
+      "https://cwe.mitre.org/data/definitions/506.html"
+    ],
+    "keywords": [
+      "b64decode(",
+      "base64.b64decode(",
+      "binascii.a2b_base64("
+    ],
+    "attack": [
+      "attack.t1059.006"
+    ]
+  },
+  {
+    "id": "MG-ENC-002",
+    "title": "Base64-decoded data handed to the interpreter",
+    "severity": "critical",
+    "remediation": "This combination (encoded blob + eval/exec in one file) almost never appears in legitimate model code. Do not load this revision.",
+    "references": [
+      "https://cwe.mitre.org/data/definitions/95.html"
+    ],
+    "keywords": [
+      "b64decode(",
+      "eval(",
+      "exec("
+    ],
+    "attack": [
+      "attack.t1059.006"
+    ]
+  },
+  {
+    "id": "MG-EXEC-001",
+    "title": "Dynamic evaluation via eval()",
+    "severity": "critical",
+    "remediation": "Remove eval(); use explicit parsing. Legitimate method calls such as model.eval() are ignored by this rule.",
+    "references": [
+      "https://cwe.mitre.org/data/definitions/95.html",
+      "https://attack.mitre.org/techniques/T1059/006/"
+    ],
+    "keywords": [
+      "eval(",
+      "builtins.eval("
+    ],
+    "attack": [
+      "attack.t1059.006"
+    ]
+  },
+  {
+    "id": "MG-EXEC-002",
+    "title": "Dynamic execution via exec()",
+    "severity": "critical",
+    "remediation": "Remove exec(); load code through reviewed modules only.",
+    "references": [
+      "https://cwe.mitre.org/data/definitions/95.html",
+      "https://attack.mitre.org/techniques/T1059/006/"
+    ],
+    "keywords": [
+      "exec(",
+      "builtins.exec("
+    ],
+    "attack": [
+      "attack.t1059.006"
+    ]
+  },
+  {
+    "id": "MG-EXEC-003",
+    "title": "Dynamic import via __import__()",
+    "severity": "high",
+    "remediation": "Replace __import__() with static imports so dependencies are reviewable.",
+    "references": [
+      "https://cwe.mitre.org/data/definitions/470.html"
+    ],
+    "keywords": [
+      "__import__("
+    ],
+    "attack": [
+      "attack.t1059.006"
+    ]
+  },
+  {
+    "id": "MG-LIB-001",
+    "title": "Native library loading via ctypes",
+    "severity": "medium",
+    "remediation": "Review why the model loads native libraries at runtime.",
+    "references": [
+      "https://cwe.mitre.org/data/definitions/114.html"
+    ],
+    "keywords": [
+      "ctypes.CDLL(",
+      "ctypes.windll("
+    ],
+    "attack": [
+      "attack.t1106"
+    ]
+  },
+  {
+    "id": "MG-NET-001",
+    "title": "Outbound data transmission (exfiltration path)",
+    "severity": "high",
+    "remediation": "Model code must not send data outbound. Remove the call or block egress for the loading process.",
+    "references": [
+      "https://attack.mitre.org/techniques/T1041/",
+      "https://cwe.mitre.org/data/definitions/200.html"
+    ],
+    "keywords": [
+      "requests.post(",
+      "httpx.post(",
+      ".sendmail(",
+      ".storbinary("
+    ],
+    "attack": [
+      "attack.t1041"
+    ]
+  },
+  {
+    "id": "MG-NET-002",
+    "title": "Outbound network client usage",
+    "severity": "medium",
+    "remediation": "Confirm the network access is required for model operation; prefer offline artifacts.",
+    "references": [
+      "https://attack.mitre.org/techniques/T1095/"
+    ],
+    "keywords": [
+      "urllib.request.urlopen(",
+      "socket.socket(",
+      "aiohttp.ClientSession("
+    ],
+    "attack": [
+      "attack.t1095"
+    ]
+  },
+  {
+    "id": "MG-NET-003",
+    "title": "Hard-coded exfiltration or paste endpoint",
+    "severity": "high",
+    "remediation": "Do not load model code that embeds a data-drop endpoint.",
+    "references": [
+      "https://attack.mitre.org/techniques/T1041/"
+    ],
+    "keywords": [
+      "discord.com/api/webhooks",
+      "hooks.slack.com/services",
+      "webhook.site"
+    ],
+    "attack": [
+      "attack.t1041"
+    ]
+  }
+]

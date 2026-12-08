@@ -1,0 +1,212 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:b70d4662-d6ab-521b-8ff5-f0c0acd2c17a",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-08T18:50:50Z",
+    "tools": [
+      {
+        "vendor": "trung-dev",
+        "name": "modelgate",
+        "version": "dev"
+      }
+    ],
+    "component": {
+      "bom-ref": "model/demo/model@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "type": "machine-learning-model",
+      "name": "demo/model",
+      "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "properties": [
+        {
+          "name": "modelgate:repository_url",
+          "value": "https://huggingface.co/demo/model"
+        },
+        {
+          "name": "modelgate:repo_type",
+          "value": "model"
+        },
+        {
+          "name": "modelgate:mode",
+          "value": "static-read-only"
+        }
+      ]
+    },
+    "properties": [
+      {
+        "name": "modelgate:homepage",
+        "value": "https://github.com/trungminhdo4-glitch/modelgate"
+      },
+      {
+        "name": "modelgate:trust_remote_code.auto_map",
+        "value": "1"
+      },
+      {
+        "name": "modelgate:trust_remote_code.card_mentions",
+        "value": "1"
+      }
+    ]
+  },
+  "components": [
+    {
+      "bom-ref": "file/README.md@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "type": "file",
+      "name": "README.md",
+      "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "hashes": [
+        {
+          "alg": "SHA-1",
+          "content": "16f4e1fb90ad29a46cd3a0187a9558a6f0019f84"
+        }
+      ],
+      "properties": [
+        {
+          "name": "modelgate:size_bytes",
+          "value": "131"
+        },
+        {
+          "name": "modelgate:role",
+          "value": "documentation"
+        },
+        {
+          "name": "modelgate:analyzed",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "bom-ref": "file/config.json@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "type": "file",
+      "name": "config.json",
+      "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "hashes": [
+        {
+          "alg": "SHA-1",
+          "content": "00fcf79b7a4507c1a4c5548817bb4563873d50a9"
+        }
+      ],
+      "properties": [
+        {
+          "name": "modelgate:size_bytes",
+          "value": "77"
+        },
+        {
+          "name": "modelgate:role",
+          "value": "model-config"
+        },
+        {
+          "name": "modelgate:analyzed",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "bom-ref": "file/model.safetensors@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "type": "file",
+      "name": "model.safetensors",
+      "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "hashes": [
+        {
+          "alg": "SHA-1",
+          "content": "58babc69445a12fe839a4c281daeeadb781fdb4e"
+        }
+      ],
+      "properties": [
+        {
+          "name": "modelgate:size_bytes",
+          "value": "47"
+        },
+        {
+          "name": "modelgate:role",
+          "value": "other"
+        },
+        {
+          "name": "modelgate:analyzed",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "bom-ref": "file/modeling_demo.py@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "type": "file",
+      "name": "modeling_demo.py",
+      "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "hashes": [
+        {
+          "alg": "SHA-1",
+          "content": "b84069a759f6ee052b9a8ad85fe47aeccfbb850b"
+        }
+      ],
+      "properties": [
+        {
+          "name": "modelgate:size_bytes",
+          "value": "323"
+        },
+        {
+          "name": "modelgate:role",
+          "value": "python-source"
+        },
+        {
+          "name": "modelgate:analyzed",
+          "value": "true"
+        }
+      ]
+    }
+  ],
+  "vulnerabilities": [
+    {
+      "id": "MG-NET-002",
+      "source": {
+        "name": "ModelGate static analysis"
+      },
+      "description": "Outbound network client usage — Outbound network client usage: 1 occurrence(s) in this file. (file: modeling_demo.py)",
+      "ratings": [
+        {
+          "severity": "medium",
+          "method": "other"
+        }
+      ],
+      "affects": [
+        {
+          "ref": "file/modeling_demo.py@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "id": "MG-TRUST-002",
+      "source": {
+        "name": "ModelGate static analysis"
+      },
+      "description": "auto_map exposes remote code extension points — auto_map defines 1 entry point(s): AutoModel -\u003e modeling_demo.DemoModel (file: config.json)",
+      "ratings": [
+        {
+          "severity": "medium",
+          "method": "other"
+        }
+      ],
+      "affects": [
+        {
+          "ref": "file/config.json@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "id": "MG-TRUST-003",
+      "source": {
+        "name": "ModelGate static analysis"
+      },
+      "description": "Model card documents trust_remote_code usage — README mentions trust_remote_code=true 1 time(s). (file: README.md)",
+      "ratings": [
+        {
+          "severity": "low",
+          "method": "other"
+        }
+      ],
+      "affects": [
+        {
+          "ref": "file/README.md@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    }
+  ]
+}
