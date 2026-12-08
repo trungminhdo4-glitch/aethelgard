@@ -1,0 +1,107 @@
+# ModelGate → AethelGard: data contract, provenance and canonical form
+
+Applies to `aethelgard modelgate-diff` with bridge schema `1.3` and canonicalization
+`aethelgard-modelgate-canonical/1`. Everything here is offline: reports are untrusted JSON,
+nothing is executed or deserialized.
+
+**Status: LOCAL_RELEASE_CANDIDATE (2026-12-08)** — ModelGate branch
+`agent/claude/phase17-modelgate-rc` + AethelGard branch `agent/claude/phase17-modelgate-rc`.
+Local only: not pushed, not tagged, not released. Open item before any release: cross-check the
+schema validation with a reference validator (needs owner approval to install `jsonschema`).
+
+## 1. Accepted inputs
+
+| Input | Accepted | Notes |
+|---|---|---|
+| ModelGate JSON, `schema_version` 1.0 | yes | published as `schema/report-1.0.schema.json` in ModelGate; copy in `tests/fixtures/schemas/` |
+| ModelGate SARIF 2.1.0 | yes | `tool.driver.name` must be `modelgate`; exact severity read from `results[].properties.severity` when present |
+| CycloneDX 1.6 SBOM | optional | inventory and metadata-gap counts only |
+| unknown extra fields | ignored | do not enter any digest |
+
+## 2. Missing metadata is never a complete analysis
+
+| Situation | Result |
+|---|---|
+| no `analysis.scan_coverage` (ModelGate before per-file coverage, or SARIF without `runs[0].properties.scan_coverage`) | `scan_coverage.state = "absent"`, `complete = false`, reason `scan_coverage_absent`; every missing finding becomes `unverifiable_coverage_gap` |
+| coverage block with wrong types or contradictions (non-boolean `complete`, `complete=true` with unverified reasons or a `failed` artifact, negative/boolean counters, analysed > discovered, unknown status, duplicate path, `status_counts` or `unsupported_artifacts` disagreeing with `artifacts`) | `state = "invalid"`, `complete = false`, reasons `scan_coverage_invalid:<problem>`; the block is not used to accept any absence, not even for an artifact claimed `full` |
+| JSON report without non-empty `repo.id` | rejected |
+| SARIF without `repo_id` | id taken from ModelGate's canonical `https://huggingface.co/<id>` URL if present; otherwise `identity_known = false` and `modelgate-diff` refuses unless `--allow-repo-mismatch` (then warning `missing_repo_identity`, review required) |
+| missing revision | `unknown`, warning `missing_revision_metadata`, review required |
+| scanner version differs and no rule catalogs | missing findings unverifiable (`scanner_version_changed_rule_definitions_unknown`) |
+| rule definition changed or removed (from `--baseline-rules/--current-rules`) | missing findings of that rule unverifiable (`rule_definition_changed` / `rule_removed`) |
+
+A finding missing from the current scan is **never** "resolved". It is either `absent` with a
+basis (`file_rescanned_fully`, `file_removed_from_repository`,
+`repository_rescanned_complete_scope`) and `remediation_verified=false`, or
+`unverifiable_coverage_gap`.
+
+### Migration of old delta files (bridge schema ≤ 1.1)
+
+`migrate_legacy_delta()` turns every legacy `resolved_findings` entry into
+`unverifiable_coverage_gap` with reason `legacy_resolved_basis_unknown`,
+`remediation_verified=false`, SARIF `baselineState: absent`, sets `review_required=true` and
+records `migrated_from_schema_version`. The old basis cannot be re-checked, so it is not turned
+into an accepted absence. The function is idempotent.
+
+## 3. Provenance: six separate facts
+
+Each snapshot carries `provenance`; each delta carries `provenance.baseline` and
+`provenance.current` plus `semantic_change`.
+
+| Field | Meaning | Changes on a pure rescan? |
+|---|---|---|
+| `report_file_sha256` | SHA-256 of the input file bytes exactly as read | yes |
+| `findings_digest` | semantic digest of what was found (below) | no |
+| `coverage_digest` | digest of the normalized coverage block (below) | no |
+| `scan_time` | `analysis.generated_at` (JSON) / `invocations[0].endTimeUtc` (SARIF); `null` if absent | yes |
+| `producer` | `{name, version}` of the scanner | only on scanner change |
+| `revision_identity` | `{repo_id, repo_type, revision, pinned_revision}` | no |
+
+The delta also keeps its own clock, `audit_generated_at` (UTC, seconds), which is **excluded**
+from `canonical_sha256`: identical inputs give an identical hash, and each audit still records
+when it ran.
+
+Same revision, different report file:
+
+* digests equal → warning `rescan_without_semantic_change` (informational);
+* a digest differs → warning `same_revision_different_analysis`, review required.
+
+## 4. Canonical representation (`aethelgard-modelgate-canonical/1`)
+
+All digests are SHA-256 over UTF-8 bytes of
+`json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)`
+(compact, keys sorted, non-ASCII escaped as `\uXXXX`, no trailing newline).
+
+* **findings digest**: the value is the list of `[rule_id, severity, file, line]` for every
+  finding (severity lower-case, `file` "" and `line` 0 when absent), sorted, duplicates kept.
+  Messages, evidence excerpts, titles, references, scan time and the input format do not enter
+  it, so the JSON and the SARIF output of the same scan give the same digest.
+* **coverage digest**: the value is the normalized `scan_coverage` object as stored in the
+  snapshot (`present`, `state`, `complete`, `unverified_reasons`, counters, and when available
+  `artifact_status`, `status_counts`, `rule_families`, `unsupported_artifacts`).
+* **snapshot `canonical_sha256`**: the snapshot object without `canonical_sha256`.
+* **delta `canonical_sha256`**: the delta object without `canonical_sha256` and
+  `audit_generated_at` (`delta_canonical_sha256()` recomputes it).
+
+Changing any of these rules requires a new canonicalization id.
+
+## 5. Standards conformance
+
+`tests/test_modelgate_contract.py` validates real ModelGate output (JSON, SARIF, CycloneDX) and
+the delta SARIF against the vendored OASIS SARIF 2.1.0 schema, the CycloneDX 1.6 schema (with
+its SPDX and JSF sub-schemas) and the ModelGate report schema, using
+`aethelgard.jsonschema_lite` (dependency-free draft-07 checker; fails on unsupported keywords;
+`format` not asserted). It is not a reference validator: a `jsonschema` cross-check is pending
+owner approval to install the package.
+
+* `baselineState` appears only in the delta SARIF (a comparison happened), on every result;
+  a single ModelGate scan never carries it.
+* Custom data lives only in `properties` bags (`runs[].properties`,
+  `invocations[].properties`, `results[].properties`); the schema's
+  `additionalProperties: false` is checked.
+
+## 6. Limits
+
+Static, read-only pre-review. A valid schema does not prove that a scan ran or was untampered;
+the digests detect change, they do not authenticate the producer (no signature). Serialized
+model weights are not inspected. Not a certification, not legal advice.
