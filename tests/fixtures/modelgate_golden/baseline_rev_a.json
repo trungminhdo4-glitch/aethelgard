@@ -1,0 +1,64 @@
+{
+  "schema_version": "1.0",
+  "tool": {
+    "name": "modelgate",
+    "version": "0.2.0-p15+0a48525b5a08",
+    "homepage": "https://github.com/trungminhdo4-glitch/modelgate",
+    "license": "Apache-2.0",
+    "mode": "static-read-only"
+  },
+  "repo": {
+    "id": "org/demo-model",
+    "type": "model",
+    "url": "https://huggingface.co/org/demo-model",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "analysis": {
+    "generated_at": "2026-12-08T12:00:00Z",
+    "analyzed_files": [
+      "modeling.py"
+    ],
+    "auto_map_targets": [
+      "modeling.py"
+    ],
+    "scan_coverage": {
+      "total_tree_files": 3,
+      "python_files_discovered": 1,
+      "python_files_analyzed": 1,
+      "python_files_skipped": 0,
+      "auto_map_entries_total": 1,
+      "auto_map_targets_checked": 1,
+      "auto_map_unverified": 0,
+      "complete": true
+    }
+  },
+  "trust_remote_code": {
+    "config_flag": false,
+    "auto_map_count": 1,
+    "card_mentions": 0,
+    "dataset_scripts": false
+  },
+  "findings": [
+    {
+      "rule": "MG-TRUST-002",
+      "severity": "medium",
+      "title": "auto_map exposes remote code extension points",
+      "message": "auto_map defines 1 entry point(s): AutoModel -\u003e modeling.DemoModel",
+      "file": "config.json",
+      "remediation": "Review the referenced files (ModelGate does this statically) before loading with trust_remote_code.",
+      "references": [
+        "https://huggingface.co/docs/hub/trust-remote-code"
+      ]
+    }
+  ],
+  "summary": {
+    "info": 0,
+    "low": 0,
+    "medium": 1,
+    "high": 0,
+    "critical": 0,
+    "worst": "medium",
+    "fail_on": "high",
+    "exit_code": 0
+  }
+}

@@ -1,0 +1,113 @@
+{
+  "schema_version": "1.0",
+  "tool": {
+    "name": "modelgate",
+    "version": "0.2.0-p15+0a48525b5a08",
+    "homepage": "https://github.com/trungminhdo4-glitch/modelgate",
+    "license": "Apache-2.0",
+    "mode": "static-read-only"
+  },
+  "repo": {
+    "id": "org/demo-model",
+    "type": "model",
+    "url": "https://huggingface.co/org/demo-model",
+    "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "analysis": {
+    "generated_at": "2026-12-08T12:00:00Z",
+    "analyzed_files": [
+      "modeling.py"
+    ],
+    "auto_map_targets": [
+      "missing_cfg.py",
+      "modeling.py"
+    ],
+    "scan_coverage": {
+      "total_tree_files": 3,
+      "python_files_discovered": 1,
+      "python_files_analyzed": 1,
+      "python_files_skipped": 1,
+      "auto_map_entries_total": 2,
+      "auto_map_targets_checked": 1,
+      "auto_map_unverified": 1,
+      "complete": false,
+      "unverified_reasons": [
+        "auto_map_target_missing",
+        "auto_map_target_not_analyzed"
+      ]
+    }
+  },
+  "trust_remote_code": {
+    "config_flag": true,
+    "auto_map_count": 2,
+    "card_mentions": 1,
+    "dataset_scripts": false
+  },
+  "findings": [
+    {
+      "rule": "MG-CMD-002",
+      "severity": "critical",
+      "title": "Shell command execution via subprocess",
+      "message": "Shell command execution via subprocess: 1 occurrence(s) in this file.",
+      "file": "modeling.py",
+      "line": 4,
+      "evidence": "subprocess.Popen(['echo', 'harmless'])",
+      "remediation": "Remove subprocess calls from model code, or vendor and review the file before enabling trust_remote_code.",
+      "references": [
+        "https://cwe.mitre.org/data/definitions/78.html",
+        "https://attack.mitre.org/techniques/T1059/006/"
+      ]
+    },
+    {
+      "rule": "MG-MISS-001",
+      "severity": "medium",
+      "title": "auto_map target not present in repository",
+      "message": "auto_map references \"missing_cfg.py\" but the file is not in the repository tree.",
+      "file": "missing_cfg.py",
+      "remediation": "Loading would fail or fetch unexpected content; inspect the repository before use."
+    },
+    {
+      "rule": "MG-TRUST-001",
+      "severity": "medium",
+      "title": "config.json sets trust_remote_code",
+      "message": "The repository configuration enables trust_remote_code, which opts into importing repository Python code.",
+      "file": "config.json",
+      "remediation": "Only proceed after reviewing every referenced Python file, or pin and vendor them.",
+      "references": [
+        "https://huggingface.co/docs/hub/trust-remote-code"
+      ]
+    },
+    {
+      "rule": "MG-TRUST-002",
+      "severity": "medium",
+      "title": "auto_map exposes remote code extension points",
+      "message": "auto_map defines 2 entry point(s): AutoConfig -\u003e missing_cfg.DemoConfig, AutoModel -\u003e modeling.DemoModel",
+      "file": "config.json",
+      "remediation": "Review the referenced files (ModelGate does this statically) before loading with trust_remote_code.",
+      "references": [
+        "https://huggingface.co/docs/hub/trust-remote-code"
+      ]
+    },
+    {
+      "rule": "MG-TRUST-003",
+      "severity": "low",
+      "title": "Model card documents trust_remote_code usage",
+      "message": "README mentions trust_remote_code=true 1 time(s).",
+      "file": "README.md",
+      "remediation": "Treat the card's usage snippet as an instruction to run third-party code; review first.",
+      "references": [
+        "https://huggingface.co/docs/hub/trust-remote-code"
+      ]
+    }
+  ],
+  "summary": {
+    "info": 0,
+    "low": 1,
+    "medium": 3,
+    "high": 0,
+    "critical": 1,
+    "worst": "critical",
+    "fail_on": "high",
+    "exit_code": 1
+  }
+}

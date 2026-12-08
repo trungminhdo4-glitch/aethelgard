@@ -1,0 +1,222 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:53cb80fc-dcfd-5822-ba30-01951e6988f4",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-08T12:00:00Z",
+    "tools": [
+      {
+        "vendor": "trung-dev",
+        "name": "modelgate",
+        "version": "0.2.0-p15+0a48525b5a08"
+      }
+    ],
+    "component": {
+      "bom-ref": "model/org/demo-model@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "type": "machine-learning-model",
+      "name": "org/demo-model",
+      "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "properties": [
+        {
+          "name": "modelgate:repository_url",
+          "value": "https://huggingface.co/org/demo-model"
+        },
+        {
+          "name": "modelgate:repo_type",
+          "value": "model"
+        },
+        {
+          "name": "modelgate:mode",
+          "value": "static-read-only"
+        }
+      ]
+    },
+    "properties": [
+      {
+        "name": "modelgate:homepage",
+        "value": "https://github.com/trungminhdo4-glitch/modelgate"
+      },
+      {
+        "name": "modelgate:trust_remote_code.auto_map",
+        "value": "2"
+      },
+      {
+        "name": "modelgate:trust_remote_code.card_mentions",
+        "value": "1"
+      }
+    ]
+  },
+  "components": [
+    {
+      "bom-ref": "file/README.md@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "type": "file",
+      "name": "README.md",
+      "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "hashes": [
+        {
+          "alg": "SHA-1",
+          "content": "56a19bd5ecdf2dd8edf981e1ee51edb1add33ecb"
+        }
+      ],
+      "properties": [
+        {
+          "name": "modelgate:size_bytes",
+          "value": "49"
+        },
+        {
+          "name": "modelgate:role",
+          "value": "documentation"
+        },
+        {
+          "name": "modelgate:analyzed",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "bom-ref": "file/config.json@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "type": "file",
+      "name": "config.json",
+      "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "hashes": [
+        {
+          "alg": "SHA-1",
+          "content": "85bfba396f1c4a85ac9bdc231520f571d939a46b"
+        }
+      ],
+      "properties": [
+        {
+          "name": "modelgate:size_bytes",
+          "value": "110"
+        },
+        {
+          "name": "modelgate:role",
+          "value": "model-config"
+        },
+        {
+          "name": "modelgate:analyzed",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "bom-ref": "file/modeling.py@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "type": "file",
+      "name": "modeling.py",
+      "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "hashes": [
+        {
+          "alg": "SHA-1",
+          "content": "907b04340eb11b62fd6ac93cc37100a3845a8fdd"
+        }
+      ],
+      "properties": [
+        {
+          "name": "modelgate:size_bytes",
+          "value": "125"
+        },
+        {
+          "name": "modelgate:role",
+          "value": "python-source"
+        },
+        {
+          "name": "modelgate:analyzed",
+          "value": "true"
+        }
+      ]
+    }
+  ],
+  "vulnerabilities": [
+    {
+      "id": "MG-CMD-002",
+      "source": {
+        "name": "ModelGate static analysis"
+      },
+      "description": "Shell command execution via subprocess — Shell command execution via subprocess: 1 occurrence(s) in this file. (file: modeling.py)",
+      "ratings": [
+        {
+          "severity": "critical",
+          "method": "other"
+        }
+      ],
+      "affects": [
+        {
+          "ref": "file/modeling.py@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ]
+    },
+    {
+      "id": "MG-MISS-001",
+      "source": {
+        "name": "ModelGate static analysis"
+      },
+      "description": "auto_map target not present in repository — auto_map references \"missing_cfg.py\" but the file is not in the repository tree. (file: missing_cfg.py)",
+      "ratings": [
+        {
+          "severity": "medium",
+          "method": "other"
+        }
+      ],
+      "affects": [
+        {
+          "ref": "model/org/demo-model@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ]
+    },
+    {
+      "id": "MG-TRUST-001",
+      "source": {
+        "name": "ModelGate static analysis"
+      },
+      "description": "config.json sets trust_remote_code — The repository configuration enables trust_remote_code, which opts into importing repository Python code. (file: config.json)",
+      "ratings": [
+        {
+          "severity": "medium",
+          "method": "other"
+        }
+      ],
+      "affects": [
+        {
+          "ref": "file/config.json@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ]
+    },
+    {
+      "id": "MG-TRUST-002",
+      "source": {
+        "name": "ModelGate static analysis"
+      },
+      "description": "auto_map exposes remote code extension points — auto_map defines 2 entry point(s): AutoConfig -\u003e missing_cfg.DemoConfig, AutoModel -\u003e modeling.DemoModel (file: config.json)",
+      "ratings": [
+        {
+          "severity": "medium",
+          "method": "other"
+        }
+      ],
+      "affects": [
+        {
+          "ref": "file/config.json@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ]
+    },
+    {
+      "id": "MG-TRUST-003",
+      "source": {
+        "name": "ModelGate static analysis"
+      },
+      "description": "Model card documents trust_remote_code usage — README mentions trust_remote_code=true 1 time(s). (file: README.md)",
+      "ratings": [
+        {
+          "severity": "low",
+          "method": "other"
+        }
+      ],
+      "affects": [
+        {
+          "ref": "file/README.md@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ]
+    }
+  ]
+}

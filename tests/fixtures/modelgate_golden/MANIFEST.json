@@ -1,0 +1,20 @@
+{
+  "cyclonedx_version": "1.6",
+  "fixtures": {
+    "baseline_rev_a": {
+      "baseline_rev_a.cdx.json": "b20ff8b9f3b533c168f868d07fcc4bbe488175315fa56496e170a1d33c281882",
+      "baseline_rev_a.json": "f1fcd1e05bd1e526328625390ad28668877c5800fd38893dc2424bc55b7397ac",
+      "baseline_rev_a.sarif.json": "58160897c52e1db3a6f199cd781b6d7bf45e8dd341245c59197e0e7b5675e963"
+    },
+    "current_rev_b": {
+      "current_rev_b.cdx.json": "cd930e27bd241e3e074ef5302e26d0826d6a1ccbce88bd0c30566abfddefa879",
+      "current_rev_b.json": "04a888a4ed140fab344b520bb32bc5b6291a4b61a7eaff2022fcc9d6e2a2730b",
+      "current_rev_b.sarif.json": "fd49bfd36f346083f71084775f3b43aab57fd54801c3a868f91cf1a686a6899b"
+    }
+  },
+  "generated_at": "2026-12-08T12:00:00Z",
+  "producer": "modelgate",
+  "producer_commit_sha": "0a48525b5a08579aa679b441498ec59762633b96",
+  "sarif_version": "2.1.0",
+  "schema_version": "1.0"
+}
