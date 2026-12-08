@@ -76,7 +76,9 @@ from aethelgard.modelgate_ingest import (
     ModelGateIngestError,
     diff_modelgate_snapshots,
     ingest_modelgate_snapshot,
+    load_rule_catalog,
     render_delta_markdown,
+    render_delta_sarif,
 )
 from aethelgard.pii_classification import (
     PiiClassificationError,
@@ -717,9 +719,24 @@ def build_parser() -> argparse.ArgumentParser:
     mg_diff_parser.add_argument("--current-sbom", type=Path, default=None, help="Optional current CycloneDX 1.6 SBOM.")
     mg_diff_parser.add_argument(
         "--format",
-        choices=("json", "markdown"),
+        choices=("json", "markdown", "sarif"),
         default="json",
-        help="Output format: json (machine-readable) or markdown (human pre-review).",
+        help=(
+            "Output format: json (machine-readable), markdown (human pre-review) "
+            "or sarif (SARIF 2.1.0 with baselineState)."
+        ),
+    )
+    mg_diff_parser.add_argument(
+        "--baseline-rules",
+        type=Path,
+        default=None,
+        help="Optional `modelgate rules --format json` output of the baseline scanner version.",
+    )
+    mg_diff_parser.add_argument(
+        "--current-rules",
+        type=Path,
+        default=None,
+        help="Optional `modelgate rules --format json` output of the current scanner version.",
     )
     mg_diff_parser.add_argument("--out", type=Path, default=None, help="Optional output file (defaults to stdout).")
     mg_diff_parser.add_argument(
@@ -1216,16 +1233,19 @@ def _run_modelgate_diff(args: argparse.Namespace) -> int:
             baseline,
             current,
             allow_repo_mismatch=bool(args.allow_repo_mismatch),
+            baseline_rules=load_rule_catalog(args.baseline_rules) if args.baseline_rules else None,
+            current_rules=load_rule_catalog(args.current_rules) if args.current_rules else None,
         )
     except (ModelGateIngestError, SbomError) as exc:
         print(f"modelgate-diff error: {exc}", file=sys.stderr)
         return EXIT_C_SCRM_ERROR
 
-    rendered = (
-        render_delta_markdown(delta)
-        if args.format == "markdown"
-        else json.dumps(delta, indent=2, sort_keys=True) + "\n"
-    )
+    if args.format == "markdown":
+        rendered = render_delta_markdown(delta)
+    elif args.format == "sarif":
+        rendered = render_delta_sarif(delta)
+    else:
+        rendered = json.dumps(delta, indent=2, sort_keys=True) + "\n"
     out_path = cast(Path | None, args.out)
     if out_path is not None:
         out_path.parent.mkdir(parents=True, exist_ok=True)

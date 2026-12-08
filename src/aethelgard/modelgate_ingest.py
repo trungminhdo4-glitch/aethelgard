@@ -21,7 +21,7 @@ from aethelgard.sbom import (
     build_sbom_inventory,
 )
 
-MODELGATE_BRIDGE_SCHEMA_VERSION: Final[str] = "1.1"
+MODELGATE_BRIDGE_SCHEMA_VERSION: Final[str] = "1.2"
 MAX_UNTRUSTED_REPORT_BYTES: Final[int] = 10 * 1024 * 1024  # 10 MiB
 
 # Project-internal control-catalog mapping IDs (NOT official statutory certification codes).
@@ -321,6 +321,24 @@ def ingest_modelgate_snapshot(
             "auto_map_unverified": sum(1 for f in normalized_findings if f["rule_id"] == "MG-MISS-001"),
         }
 
+    if coverage_raw is not None and isinstance(coverage_raw.get("artifacts"), list):
+        scan_coverage["artifact_status"] = {
+            str(a["path"]): str(a.get("status") or "unknown")
+            for a in coverage_raw["artifacts"]
+            if isinstance(a, dict) and a.get("path")
+        }
+        scan_coverage["unsupported_artifacts"] = int(coverage_raw.get("unsupported_artifacts") or 0)
+        scan_coverage["status_counts"] = {
+            str(k): int(v)
+            for k, v in (coverage_raw.get("status_counts") or {}).items()
+            if isinstance(v, int)
+        }
+        scan_coverage["rule_families"] = {
+            str(f.get("family")): str(f.get("status"))
+            for f in coverage_raw.get("rule_families") or []
+            if isinstance(f, dict) and f.get("family")
+        }
+
     sbom_summary: dict[str, Any] | None = None
     if sbom_path is not None:
         inv = build_sbom_inventory(sbom_path)
@@ -377,16 +395,90 @@ def ingest_modelgate_snapshot(
     return snapshot
 
 
+def load_rule_catalog(path: Path | str) -> dict[str, str]:
+    """Load the output of `modelgate rules --format json`: rule id -> sha256 of its definition."""
+    p = Path(path)
+    try:
+        if p.stat().st_size > MAX_UNTRUSTED_REPORT_BYTES:
+            raise ModelGateIngestError("rule catalog exceeds max untrusted size")
+        raw = json.loads(p.read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ModelGateIngestError(f"Failed to read rule catalog: {exc}") from exc
+    if not isinstance(raw, list):
+        raise ModelGateIngestError(
+            "rule catalog must be the JSON list printed by `modelgate rules --format json`"
+        )
+    out: dict[str, str] = {}
+    for item in raw:
+        if not isinstance(item, dict) or not item.get("id"):
+            raise ModelGateIngestError("rule catalog entry without id")
+        out[str(item["id"])] = _canonical_sha256(item)
+    return out
+
+
+def _rule_changes(base: Mapping[str, str] | None, curr: Mapping[str, str] | None) -> dict[str, str]:
+    if base is None or curr is None:
+        return {}
+    changes: dict[str, str] = {}
+    for rid in sorted(set(base) | set(curr)):
+        if rid not in curr:
+            changes[rid] = "removed"
+        elif rid not in base:
+            changes[rid] = "added"
+        elif base[rid] != curr[rid]:
+            changes[rid] = "definition_changed"
+    return changes
+
+
+# Absence bases accepted as "absent in the current scan". None of them is proof of remediation.
+ABSENCE_BASES: Final[tuple[str, ...]] = (
+    "file_rescanned_fully",
+    "file_removed_from_repository",
+    "repository_rescanned_complete_scope",
+)
+
+
+def _absence_basis(
+    finding: Mapping[str, Any],
+    curr_cov: Mapping[str, Any],
+    *,
+    scanner_changed: bool,
+    rules_known: bool,
+    rule_changes: Mapping[str, str],
+) -> tuple[str | None, str]:
+    """Why a baseline finding is missing: (accepted basis, "") or (None, unverifiable reason)."""
+    rid = str(finding.get("rule_id") or "")
+    if rule_changes.get(rid) in ("removed", "definition_changed"):
+        return None, f"rule_{rule_changes[rid]}"
+    if scanner_changed and not rules_known:
+        return None, "scanner_version_changed_rule_definitions_unknown"
+    artifacts = curr_cov.get("artifact_status")
+    file_path = str(finding.get("file") or "")
+    if isinstance(artifacts, Mapping) and file_path:
+        status = artifacts.get(file_path)
+        known = {None: "file_removed_from_repository", "full": "file_rescanned_fully"}
+        accepted = known.get(status)
+        return (accepted, "") if accepted else (None, f"artifact_{status}")
+    if bool(curr_cov.get("complete", False)):
+        return "repository_rescanned_complete_scope", ""
+    return None, ",".join(curr_cov.get("unverified_reasons") or ["coverage_unknown"])
+
+
 def diff_modelgate_snapshots(
     baseline: Mapping[str, Any],
     current: Mapping[str, Any],
     *,
     allow_repo_mismatch: bool = False,
+    baseline_rules: Mapping[str, str] | None = None,
+    current_rules: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Compute a deterministic baseline-vs-current AI supply-chain delta audit.
 
-    Distinguishes 7 finding states:
-      new, unchanged, escalated, downgraded, resolved, renamed, unverifiable_coverage_gap.
+    Finding states: new, unchanged, escalated, downgraded, renamed, absent,
+    unverifiable_coverage_gap.
+    A finding missing from the current scan is never reported as fixed: "absent" carries the basis
+    (file re-scanned fully, file removed, complete scope) and remediation_verified=False; a missing
+    finding whose file, rule definition or scanner context changed is "unverifiable_coverage_gap".
     """
     base_repo_id = str(baseline["model_repo"]["id"])
     curr_repo_id = str(current["model_repo"]["id"])
@@ -399,7 +491,22 @@ def diff_modelgate_snapshots(
     warnings: list[str] = []
     if base_repo_id != curr_repo_id:
         warnings.append(f"model_repo_mismatch:{base_repo_id}->{curr_repo_id}")
-    if baseline["source_tool"]["version"] != current["source_tool"]["version"]:
+    scanner_changed = baseline["source_tool"]["version"] != current["source_tool"]["version"]
+    rules_known = baseline_rules is not None and current_rules is not None
+    rule_changes = _rule_changes(baseline_rules, current_rules)
+    if rule_changes:
+        warnings.append(
+            "rule_definitions_changed:"
+            + ",".join(f"{k}={v}" for k, v in sorted(rule_changes.items()))
+        )
+    if (
+        baseline["model_repo"]["revision"] == current["model_repo"]["revision"]
+        and baseline.get("source_report_sha256")
+        and baseline.get("source_report_sha256") != current.get("source_report_sha256")
+        and not scanner_changed
+    ):
+        warnings.append("same_revision_different_report")
+    if scanner_changed:
         warnings.append(
             f"scanner_version_changed:{baseline['source_tool']['version']}->{current['source_tool']['version']}"
         )
@@ -464,20 +571,37 @@ def diff_modelgate_snapshots(
         for k in sorted(set(only_curr) - matched_curr_keys)
     ]
 
-    # Absent findings: resolved ONLY if current scan coverage is complete; otherwise unverifiable_coverage_gap!
-    resolved_findings: list[dict[str, Any]] = []
+    # Missing findings are never "resolved": absence is judged per artifact, scanner and
+    # rule definition.
+    absent_findings: list[dict[str, Any]] = []
     unverifiable_findings: list[dict[str, Any]] = []
     for k in sorted(set(only_base) - matched_base_keys):
         bf = only_base[k]
-        if curr_scan_complete:
-            resolved_findings.append({**bf, "delta_state": "resolved", "sarif_baseline_state": "absent"})
+        basis, reason = _absence_basis(
+            bf,
+            curr_cov,
+            scanner_changed=scanner_changed,
+            rules_known=rules_known,
+            rule_changes=rule_changes,
+        )
+        if basis is not None:
+            absent_findings.append(
+                {
+                    **bf,
+                    "delta_state": "absent",
+                    "absence_basis": basis,
+                    "remediation_verified": False,
+                    "sarif_baseline_state": "absent",
+                }
+            )
         else:
             unverifiable_findings.append(
                 {
                     **bf,
                     "delta_state": "unverifiable_coverage_gap",
                     "sarif_baseline_state": "absent",
-                    "unverifiable_reasons": list(curr_cov.get("unverified_reasons") or []),
+                    "remediation_verified": False,
+                    "unverifiable_reasons": [r for r in reason.split(",") if r],
                 }
             )
 
@@ -527,9 +651,12 @@ def diff_modelgate_snapshots(
         "escalated_findings": escalated,
         "downgraded_findings": downgraded,
         "renamed_findings": renamed,
-        "resolved_findings": resolved_findings,
+        "absent_findings": absent_findings,
         "unverifiable_findings": unverifiable_findings,
+        "unchanged_findings": unchanged,
         "unchanged_finding_count": len(unchanged),
+        "rule_definition_changes": rule_changes,
+        "rule_definitions_compared": rules_known,
         "sbom_delta": sbom_delta,
         "review_required": needs_review,
         "mapped_controls": list(MODELGATE_MAPPED_CONTROLS),
@@ -575,10 +702,109 @@ def render_delta_markdown(delta: Mapping[str, Any]) -> str:
         for f in delta["unverifiable_findings"]:
             lines.append(f"- **`{f['rule_id']}`** at `{f['file']}:{f['line']}` (NOT marked resolved; reasons: {', '.join(f.get('unverifiable_reasons') or [])})")
 
-    lines.extend(["", f"## Resolved Findings ({len(delta['resolved_findings'])})"])
-    if not delta["resolved_findings"]:
+    lines.extend(
+        [
+            "",
+            f"## Absent in Current Scan ({len(delta['absent_findings'])})",
+            "_Absence is not independent proof of remediation; each entry states why "
+            "the scanner no longer reports it._",
+        ]
+    )
+    if not delta["absent_findings"]:
         lines.append("- None.")
     else:
-        for f in delta["resolved_findings"]:
-            lines.append(f"- `{f['rule_id']}` at `{f['file']}:{f['line']}`")
+        for f in delta["absent_findings"]:
+            lines.append(
+                f"- `{f['rule_id']}` at `{f['file']}:{f['line']}` — basis: `{f['absence_basis']}`"
+            )
+    cov = delta.get("current_scan_coverage") or {}
+    if cov.get("status_counts"):
+        counts = ", ".join(f"{k}={v}" for k, v in sorted(cov["status_counts"].items()))
+        lines.extend(["", "## Current Scan Coverage (per artifact)", f"- {counts}"])
+        for path, status in sorted((cov.get("artifact_status") or {}).items()):
+            if status != "full":
+                lines.append(f"- `{path}`: {status}")
     return "\n".join(lines) + "\n"
+
+
+_SARIF_LEVEL_OUT: Final[dict[str, str]] = {
+    "critical": "error",
+    "high": "error",
+    "medium": "warning",
+    "low": "note",
+    "info": "note",
+}
+
+
+def render_delta_sarif(delta: Mapping[str, Any]) -> str:
+    """SARIF 2.1.0 log of the delta: one result per finding with a standard baselineState.
+
+    baselineState follows SARIF 2.1.0 section 3.27.24 (new / unchanged / updated / absent).
+    Absent results are emitted with kind "informational" and level "none";
+    properties.absence_basis says why they are absent and
+    properties.remediation_verified is always false.
+    """
+    results: list[dict[str, Any]] = []
+    groups = (
+        ("new_findings", "new"),
+        ("unchanged_findings", "unchanged"),
+        ("escalated_findings", "updated"),
+        ("downgraded_findings", "updated"),
+        ("renamed_findings", "updated"),
+        ("absent_findings", "absent"),
+        ("unverifiable_findings", "absent"),
+    )
+    for key, state in groups:
+        for f in delta.get(key) or []:
+            res: dict[str, Any] = {
+                "ruleId": f["rule_id"],
+                "baselineState": state,
+                "message": {"text": f.get("message") or f["rule_id"]},
+                "partialFingerprints": {
+                    "aethelgardIdentity/v1": f.get("identity", f.get("fingerprint", ""))
+                },
+                "properties": {"delta_state": f["delta_state"], "severity": f["severity"]},
+            }
+            if state == "absent":
+                res["kind"] = "informational"
+                res["level"] = "none"
+                res["properties"]["remediation_verified"] = False
+                if f.get("absence_basis"):
+                    res["properties"]["absence_basis"] = f["absence_basis"]
+                if f.get("unverifiable_reasons") is not None:
+                    res["properties"]["unverifiable_reasons"] = f["unverifiable_reasons"]
+            else:
+                res["level"] = _SARIF_LEVEL_OUT.get(f["severity"], "warning")
+            if f.get("previous_rule_id"):
+                res["properties"]["previous_rule_id"] = f["previous_rule_id"]
+            if f.get("baseline_severity"):
+                res["properties"]["baseline_severity"] = f["baseline_severity"]
+            if f.get("file"):
+                loc: dict[str, Any] = {"artifactLocation": {"uri": f["file"]}}
+                if int(f.get("line") or 0) > 0:
+                    loc["region"] = {"startLine": int(f["line"])}
+                res["locations"] = [{"physicalLocation": loc}]
+            results.append(res)
+    log = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {"driver": {"name": "aethelgard-modelgate-diff"}},
+                "automationDetails": {
+                    "id": f"modelgate-diff/{delta['model_repo_id']}/{delta['current_revision']}"
+                },
+                "results": results,
+                "properties": {
+                    "disclaimer": delta["disclaimer"],
+                    "baseline_revision": delta["baseline_revision"],
+                    "current_revision": delta["current_revision"],
+                    "warnings": list(delta.get("warnings") or []),
+                    "current_scan_coverage": delta.get("current_scan_coverage"),
+                    "review_required": delta["review_required"],
+                    "canonical_sha256": delta["canonical_sha256"],
+                },
+            }
+        ],
+    }
+    return json.dumps(log, indent=2, sort_keys=True) + "\n"

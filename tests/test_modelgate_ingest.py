@@ -13,6 +13,7 @@ from aethelgard.modelgate_ingest import (
     ModelGateIngestError,
     diff_modelgate_snapshots,
     ingest_modelgate_snapshot,
+    load_rule_catalog,
     render_delta_markdown,
 )
 
@@ -179,14 +180,18 @@ def test_seven_state_delta_semantics_and_coverage_gap(tmp_path: Path) -> None:
     assert [f["rule_id"] for f in d_comp["renamed_findings"]] == ["MG-NEWNAME"]
     assert d_comp["renamed_findings"][0]["previous_rule_id"] == "MG-OLDNAME"
     assert [f["rule_id"] for f in d_comp["new_findings"]] == ["MG-NEW"]
-    assert [f["rule_id"] for f in d_comp["resolved_findings"]] == ["MG-GONE"]
-    assert d_comp["unverifiable_findings"] == []
+    # Scanner 0.1.0 -> 0.2.0 without rule catalogs: a missing finding cannot be attributed to a fix.
+    assert d_comp["absent_findings"] == []
+    assert [f["rule_id"] for f in d_comp["unverifiable_findings"]] == ["MG-GONE"]
+    assert d_comp["unverifiable_findings"][0]["unverifiable_reasons"] == [
+        "scanner_version_changed_rule_definitions_unknown"
+    ]
     assert any("scanner_version_changed:0.1.0->0.2.0" == w for w in d_comp["warnings"])
 
     # Incomplete scan must NOT mark absent findings as resolved!
     s_inc = ingest_modelgate_snapshot(curr_incomplete_p)
     d_inc = diff_modelgate_snapshots(s_base, s_inc)
-    assert d_inc["resolved_findings"] == []
+    assert d_inc["absent_findings"] == []
     assert len(d_inc["unverifiable_findings"]) == 4
     assert all(f["delta_state"] == "unverifiable_coverage_gap" for f in d_inc["unverifiable_findings"])
     md_inc = render_delta_markdown(d_inc)
@@ -200,3 +205,125 @@ def test_repo_mismatch_fails_closed_by_default(tmp_path: Path) -> None:
         diff_modelgate_snapshots(ingest_modelgate_snapshot(p1), ingest_modelgate_snapshot(p2))
     rc = cli_main(["modelgate-diff", "--baseline", str(p1), "--current", str(p2)])
     assert rc != 0
+
+
+def _with_artifacts(report: dict, artifacts: dict[str, str]) -> dict:
+    cov = report["analysis"]["scan_coverage"]
+    cov["artifacts"] = [
+        {"path": p, "status": s, "reason": "test"} for p, s in sorted(artifacts.items())
+    ]
+    cov["status_counts"] = {s: list(artifacts.values()).count(s) for s in set(artifacts.values())}
+    cov["unsupported_artifacts"] = list(artifacts.values()).count("unsupported")
+    return report
+
+
+def test_absence_is_judged_per_artifact_and_never_resolved(tmp_path: Path) -> None:
+    base = _make_report(
+        revision="rev-a",
+        findings=[
+            {"rule": "MG-A", "severity": "high", "file": "a.py", "line": 3, "message": "a"},
+            {"rule": "MG-B", "severity": "high", "file": "b.py", "line": 4, "message": "b"},
+            {"rule": "MG-C", "severity": "medium", "file": "c.py", "line": 5, "message": "c"},
+        ],
+    )
+    # Current: a.py re-scanned fully, b.py present but skipped (LFS), c.py removed;
+    # overall scope incomplete.
+    curr = _with_artifacts(
+        _make_report(
+            revision="rev-b", scan_complete=False, unverified_reasons=["lfs_or_size_skipped"]
+        ),
+        {"a.py": "full", "b.py": "not_checked", "model.bin": "unsupported"},
+    )
+    d = diff_modelgate_snapshots(
+        ingest_modelgate_snapshot(_write_json(tmp_path / "b.json", base)),
+        ingest_modelgate_snapshot(_write_json(tmp_path / "c.json", curr)),
+    )
+    absent = {f["rule_id"]: f for f in d["absent_findings"]}
+    assert absent["MG-A"]["absence_basis"] == "file_rescanned_fully"
+    assert absent["MG-C"]["absence_basis"] == "file_removed_from_repository"
+    assert all(f["remediation_verified"] is False for f in d["absent_findings"])
+    # An incomplete artifact (b.py) does not make a.py's absence unverifiable, and vice versa.
+    assert [(f["rule_id"], f["unverifiable_reasons"]) for f in d["unverifiable_findings"]] == [
+        ("MG-B", ["artifact_not_checked"])
+    ]
+    assert "resolved_findings" not in d
+    md = render_delta_markdown(d)
+    assert "not independent proof of remediation" in md
+    assert "`model.bin`: unsupported" in md
+
+
+def test_rule_catalogs_decide_attribution_after_scanner_change(tmp_path: Path) -> None:
+    base = _make_report(
+        tool_version="0.1.0",
+        findings=[
+            {"rule": "MG-KEEP", "severity": "high", "file": "a.py", "line": 1, "message": "k"},
+            {"rule": "MG-EDIT", "severity": "high", "file": "a.py", "line": 2, "message": "e"},
+        ],
+    )
+    curr = _make_report(tool_version="0.2.0", revision="rev-2")
+    keep = {"id": "MG-KEEP", "title": "k", "severity": "high"}
+    rules_old = [keep, {"id": "MG-EDIT", "title": "e", "severity": "high"}]
+    rules_new = [keep, {"id": "MG-EDIT", "title": "e", "severity": "low"}]
+    p_old = tmp_path / "r-old.json"
+    p_new = tmp_path / "r-new.json"
+    p_old.write_text(json.dumps(rules_old), encoding="utf-8")
+    p_new.write_text(json.dumps(rules_new), encoding="utf-8")
+    d = diff_modelgate_snapshots(
+        ingest_modelgate_snapshot(_write_json(tmp_path / "b.json", base)),
+        ingest_modelgate_snapshot(_write_json(tmp_path / "c.json", curr)),
+        baseline_rules=load_rule_catalog(p_old),
+        current_rules=load_rule_catalog(p_new),
+    )
+    assert [f["rule_id"] for f in d["absent_findings"]] == ["MG-KEEP"]
+    assert d["absent_findings"][0]["absence_basis"] == "repository_rescanned_complete_scope"
+    assert [(f["rule_id"], f["unverifiable_reasons"]) for f in d["unverifiable_findings"]] == [
+        ("MG-EDIT", ["rule_definition_changed"])
+    ]
+    assert d["rule_definition_changes"] == {"MG-EDIT": "definition_changed"}
+    assert any(w.startswith("rule_definitions_changed:") for w in d["warnings"])
+    with pytest.raises(ModelGateIngestError):
+        bad = tmp_path / "bad.json"
+        bad.write_text(json.dumps({"id": "x"}), encoding="utf-8")
+        load_rule_catalog(bad)
+
+
+def test_sarif_delta_export_uses_standard_baseline_states(tmp_path: Path) -> None:
+    base = _make_report(
+        findings=[
+            {"rule": "MG-SAME", "severity": "low", "file": "a.py", "line": 1, "message": "same"},
+            {"rule": "MG-UP", "severity": "low", "file": "a.py", "line": 2, "message": "up"},
+            {"rule": "MG-GONE", "severity": "high", "file": "a.py", "line": 9, "message": "gone"},
+        ]
+    )
+    curr = _make_report(
+        revision="rev-2",
+        findings=[
+            {"rule": "MG-SAME", "severity": "low", "file": "a.py", "line": 1, "message": "same"},
+            {"rule": "MG-UP", "severity": "high", "file": "a.py", "line": 2, "message": "up"},
+            {"rule": "MG-NEW", "severity": "critical", "file": "b.py", "line": 7, "message": "new"},
+        ],
+    )
+    bp, cp = _write_json(tmp_path / "b.json", base), _write_json(tmp_path / "c.json", curr)
+    out = tmp_path / "delta.sarif"
+    rc = cli_main(
+        [
+            "modelgate-diff",
+            *("--baseline", str(bp), "--current", str(cp)),
+            *("--format", "sarif", "--out", str(out)),
+        ]
+    )
+    assert rc == 0
+    log = json.loads(out.read_text(encoding="utf-8"))
+    assert log["version"] == "2.1.0"
+    states = {r["ruleId"]: r for r in log["runs"][0]["results"]}
+    assert states["MG-SAME"]["baselineState"] == "unchanged"
+    assert states["MG-UP"]["baselineState"] == "updated"
+    assert states["MG-NEW"]["baselineState"] == "new" and states["MG-NEW"]["level"] == "error"
+    gone = states["MG-GONE"]
+    assert gone["baselineState"] == "absent"
+    assert gone["kind"] == "informational"
+    assert gone["level"] == "none"
+    assert gone["properties"]["remediation_verified"] is False
+    assert gone["properties"]["absence_basis"] == "repository_rescanned_complete_scope"
+    seen = {r["baselineState"] for r in log["runs"][0]["results"]}
+    assert seen <= {"new", "unchanged", "updated", "absent"}
