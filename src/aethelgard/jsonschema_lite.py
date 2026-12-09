@@ -6,6 +6,10 @@ sub-schemas) and ModelGate's own report schema. Any other assertion keyword rais
 validates less than the schema says. ``format`` is an annotation in draft-07 and is not
 asserted (same default as reference validators).
 
+Known, documented deviations (differential test ``scripts/schema_differential.py`` against Ajv 8 and
+python-jsonschema 4): ``pattern`` uses Python ``re`` (``$`` also matches before a final newline,
+``\\d``/``\\w`` are Unicode-aware), as python-jsonschema does, whereas the spec names ECMA-262.
+
 This is not a certified validator. It exists because no JSON Schema package is installed
 in this environment (adding one is an owner decision); treat its result as strong evidence,
 not as a conformance certificate.
@@ -77,9 +81,16 @@ class UnsupportedSchemaKeyword(ValueError):
 
 
 def _json_equal(a: Any, b: Any) -> bool:
+    """JSON Schema instance equality: deep, 1 == 1.0, but true != 1 at every nesting level."""
     if isinstance(a, bool) or isinstance(b, bool):
         return type(a) is type(b) and a == b
-    return bool(a == b)
+    if isinstance(a, int | float) and isinstance(b, int | float):
+        return bool(a == b)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_json_equal(x, y) for x, y in zip(a, b, strict=True))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_json_equal(a[k], b[k]) for k in a)
+    return type(a) is type(b) and bool(a == b)
 
 
 def _is_integer(value: Any) -> bool:
@@ -212,10 +223,11 @@ class SchemaSet:
             errs.append(f"{at}: fewer than minItems {s['minItems']}")
         if "maxItems" in s and len(value) > s["maxItems"]:
             errs.append(f"{at}: more than maxItems {s['maxItems']}")
-        if s.get("uniqueItems"):
-            seen = [json.dumps(v, sort_keys=True) for v in value]
-            if len(seen) != len(set(seen)):
-                errs.append(f"{at}: items not unique")
+        n = len(value)
+        if s.get("uniqueItems") and any(
+            _json_equal(value[i], value[j]) for i in range(n) for j in range(i + 1, n)
+        ):
+            errs.append(f"{at}: items not unique")
         items = s.get("items")
         if isinstance(items, list):
             for i, (sub, v) in enumerate(zip(items, value, strict=False)):

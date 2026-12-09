@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -308,6 +309,55 @@ def _scan_time(analysis: Mapping[str, Any]) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
+_RFC3339: Final = re.compile(
+    r"^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})"
+    r"(?:\.(\d+))?([Zz]|[+-]\d{2}:\d{2})$"
+)
+
+
+def _parse_scan_time(value: Any) -> datetime | None:
+    """RFC 3339 timestamp -> aware datetime (fraction cut to microseconds); None if invalid."""
+    if not isinstance(value, str):
+        return None
+    m = _RFC3339.match(value.strip())
+    if not m:
+        return None
+    frac = (m.group(7) or "")[:6].ljust(6, "0")
+    tz = "+00:00" if m.group(8) in ("Z", "z") else m.group(8)
+    try:
+        return datetime.fromisoformat(
+            f"{m.group(1)}-{m.group(2)}-{m.group(3)}T{m.group(4)}:{m.group(5)}:{m.group(6)}.{frac}{tz}"
+        )
+    except ValueError:
+        return None
+
+
+def _input_consistency(
+    repo: Mapping[str, Any],
+    repo_id: str,
+    analysis: Mapping[str, Any],
+    summary: Mapping[str, Any],
+    findings: list[dict[str, Any]],
+) -> list[str]:
+    """Internal contradictions of one untrusted report; reported as warnings, never resolved."""
+    problems: list[str] = []
+    url_id, _ = _repo_from_url(repo.get("url"))
+    if url_id and repo_id and url_id != repo_id:
+        problems.append("repo_url_id_mismatch")
+    stamp = analysis.get("generated_at")
+    if stamp is not None and _parse_scan_time(stamp) is None:
+        problems.append("scan_time_invalid")
+    counted = {sev: 0 for sev in ("critical", "high", "medium", "low", "info")}
+    for f in findings:
+        if f["severity"] in counted:
+            counted[f["severity"]] += 1
+    for sev, n in counted.items():
+        if sev in summary and _is_count(summary[sev]) and summary[sev] != n:
+            problems.append("summary_counts_mismatch")
+            break
+    return problems
+
+
 def _findings_digest(findings: list[dict[str, Any]]) -> str:
     """Semantic digest of what was found: the sorted multiset of (rule, severity, file, line).
 
@@ -372,6 +422,9 @@ def _normalize_coverage(
     if complete is True and reasons_raw:
         problems.append("complete_with_unverified_reasons")
     counters = _coverage_counters(raw, problems)
+    skipped = counters.get("python_files_skipped", 0) + counters.get("auto_map_unverified", 0)
+    if complete is True and skipped > 0:
+        problems.append("complete_with_skipped_or_unverified")
 
     out: dict[str, Any] = {
         "present": True,
@@ -593,6 +646,9 @@ def ingest_modelgate_snapshot(
         },
         "scan_coverage": scan_coverage,
         "duplicate_finding_identities": sorted(set(duplicate_identities)),
+        "input_consistency_warnings": _input_consistency(
+            repo, repo_id, analysis, summary, normalized_findings
+        ),
         "severity_summary": {
             "critical": int(summary.get("critical", 0)),
             "high": int(summary.get("high", 0)),
@@ -757,6 +813,13 @@ def diff_modelgate_snapshots(
         warnings.append("missing_revision_metadata")
     if baseline.get("duplicate_finding_identities") or current.get("duplicate_finding_identities"):
         warnings.append("duplicate_finding_identities_present")
+    for side, snap in (("baseline", baseline), ("current", current)):
+        for problem in snap.get("input_consistency_warnings") or []:
+            warnings.append(f"{side}_input_inconsistent:{problem}")
+    base_time = _parse_scan_time(base_prov.get("scan_time"))
+    curr_time = _parse_scan_time(curr_prov.get("scan_time"))
+    if base_time is not None and curr_time is not None and curr_time < base_time:
+        warnings.append("current_scan_older_than_baseline")
 
     curr_cov = current.get("scan_coverage") or {
         "present": False,
