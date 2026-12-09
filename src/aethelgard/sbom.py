@@ -203,9 +203,8 @@ def _validate_supported_format(payload: Mapping[str, object]) -> None:
 def _extract_components(payload: Mapping[str, object]) -> tuple[SbomComponent, ...]:
     if "components" not in payload:
         raise SbomError("CycloneDX components are required")
-    raw_components = _flatten_raw_components(payload.get("components", ()), depth=1)
-    if len(raw_components) > MAX_COMPONENTS:
-        raise SbomError("CycloneDX components exceed maximum count")
+    raw_components: list[object] = []
+    _collect_raw_components(payload.get("components", ()), depth=1, collected=raw_components)
 
     components: list[SbomComponent] = []
     bom_refs: set[str] = set()
@@ -221,8 +220,8 @@ def _extract_components(payload: Mapping[str, object]) -> tuple[SbomComponent, .
     return _with_unique_component_ids(components)
 
 
-def _flatten_raw_components(value: object, depth: int) -> list[object]:
-    """Return the component objects plus every nested CycloneDX ``components`` entry.
+def _collect_raw_components(value: object, depth: int, collected: list[object]) -> None:
+    """Collect CycloneDX components in document order within the shared limits.
 
     CycloneDX allows components to contain sub-components. Ignoring them would
     silently under-report the inventory, so they are collected like top-level
@@ -232,12 +231,12 @@ def _flatten_raw_components(value: object, depth: int) -> list[object]:
         raise SbomError("CycloneDX components must be an array")
     if depth > MAX_COMPONENT_NESTING_DEPTH:
         raise SbomError("CycloneDX component nesting depth exceeds maximum")
-    flattened: list[object] = []
     for item in value:
-        flattened.append(item)
+        if len(collected) >= MAX_COMPONENTS:
+            raise SbomError("CycloneDX components exceed maximum count")
+        collected.append(item)
         if isinstance(item, Mapping) and "components" in item:
-            flattened.extend(_flatten_raw_components(item.get("components"), depth + 1))
-    return flattened
+            _collect_raw_components(item.get("components"), depth + 1, collected)
 
 
 def _with_unique_component_ids(components: Sequence[SbomComponent]) -> tuple[SbomComponent, ...]:
