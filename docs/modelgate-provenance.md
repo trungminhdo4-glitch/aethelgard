@@ -100,7 +100,29 @@ owner approval to install the package.
   `invocations[].properties`, `results[].properties`); the schema's
   `additionalProperties: false` is checked.
 
-## 6. Limits
+## 6. CLI output formats and CI exit codes (`aethelgard modelgate-diff`)
+
+Output formats (`--format`):
+
+* `json` — machine-readable delta audit (`ai_supply_chain_delta_audit`, schema `1.3`).
+* `markdown` — human pre-review report including New, Escalated, Downgraded, Renamed, Unverifiable, Absent, Unchanged, What This Audit Could Not Verify, Provenance, and per-artifact coverage.
+* `sarif` — SARIF 2.1.0 log with `baselineState` (`new` / `unchanged` / `updated` / `absent`).
+* `summary` — one-page executive management summary (also available as a sidecar via `--management-summary <path>`).
+
+CI exit codes (non-colliding with AethelGard global exit codes `0..11` in `aethelgard.errors`):
+
+| Exit code | Constant | Meaning |
+|---:|---|---|
+| `0` | — | Clean / successful analysis (valid complete coverage, no findings requiring review) |
+| `1` | `EXIT_INTERNAL_ERROR` | Technical / internal error (unexpected exception or output write failure) |
+| `2` | (`argparse`) | Invalid CLI usage (missing required flags or invalid option values) |
+| `5` | `EXIT_C_SCRM_ERROR` | Invalid inputs (malformed JSON/SARIF/SBOM, oversized report, missing/mismatched `repo.id`) |
+| `12` | `EXIT_MODELGATE_REVIEW_REQUIRED` | Findings requiring review (new or escalated findings, severity/`trust_remote_code` regression, or same-revision semantic drift) |
+| `13` | `EXIT_MODELGATE_INCOMPLETE` | Incomplete or unverifiable analysis (incomplete/absent/invalid coverage, unverifiable findings, or missing repo/revision identity) |
+
+Precedence: errors (`1`/`2`/`5`) > findings requiring review (`12`) > incomplete/unverifiable (`13`) > clean (`0`).
+
+## 7. Limits
 
 Static, read-only pre-review. A valid schema does not prove that a scan ran or was untampered;
 the digests detect change, they do not authenticate the producer (no signature). Serialized

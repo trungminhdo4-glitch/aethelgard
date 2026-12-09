@@ -39,7 +39,10 @@ from aethelgard.document_ingest import DocumentIngestError, run_document_ingest
 from aethelgard.errors import (
     EXIT_C_SCRM_ERROR,
     EXIT_DELIVERY_PROFILE_ERROR,
+    EXIT_INTERNAL_ERROR,
     EXIT_ML_ERROR,
+    EXIT_MODELGATE_INCOMPLETE,
+    EXIT_MODELGATE_REVIEW_REQUIRED,
     EXIT_PILOT_PRODUCT_ERROR,
     EXIT_PREFLIGHT_BLOCKED,
     EXIT_REVIEW_APPLY_ERROR,
@@ -74,9 +77,11 @@ from aethelgard.ml_baselines.simhash import SimHashError, detect_near_duplicates
 from aethelgard.ml_baselines.weak_labels import write_weak_labels_jsonl
 from aethelgard.modelgate_ingest import (
     ModelGateIngestError,
+    classify_modelgate_diff_exit_code,
     diff_modelgate_snapshots,
     ingest_modelgate_snapshot,
     load_rule_catalog,
+    render_delta_management_summary,
     render_delta_markdown,
     render_delta_sarif,
 )
@@ -134,6 +139,8 @@ C_SCRM_ERROR_EXIT_CODE: Final[int] = EXIT_C_SCRM_ERROR
 ML_ERROR_EXIT_CODE: Final[int] = EXIT_ML_ERROR
 DELIVERY_PROFILE_ERROR_EXIT_CODE: Final[int] = EXIT_DELIVERY_PROFILE_ERROR
 PILOT_PRODUCT_ERROR_EXIT_CODE: Final[int] = EXIT_PILOT_PRODUCT_ERROR
+MODELGATE_REVIEW_REQUIRED_EXIT_CODE: Final[int] = EXIT_MODELGATE_REVIEW_REQUIRED
+MODELGATE_INCOMPLETE_EXIT_CODE: Final[int] = EXIT_MODELGATE_INCOMPLETE
 DATAGATE_MAX_TEXT_BYTES: Final[int] = 1_000_000
 MAX_BENCHMARK_ID_CHARS: Final[int] = 64
 DEMO_PILOT_SUMMARY_NAME: Final[str] = "demo_pilot_summary.json"
@@ -719,12 +726,18 @@ def build_parser() -> argparse.ArgumentParser:
     mg_diff_parser.add_argument("--current-sbom", type=Path, default=None, help="Optional current CycloneDX 1.6 SBOM.")
     mg_diff_parser.add_argument(
         "--format",
-        choices=("json", "markdown", "sarif"),
+        choices=("json", "markdown", "sarif", "summary"),
         default="json",
         help=(
-            "Output format: json (machine-readable), markdown (human pre-review) "
-            "or sarif (SARIF 2.1.0 with baselineState)."
+            "Output format: json (machine-readable), markdown (human pre-review), "
+            "sarif (SARIF 2.1.0 with baselineState), or summary (executive management summary)."
         ),
+    )
+    mg_diff_parser.add_argument(
+        "--management-summary",
+        type=Path,
+        default=None,
+        help="Optional path to also write the one-page Markdown management summary.",
     )
     mg_diff_parser.add_argument(
         "--baseline-rules",
@@ -1239,20 +1252,35 @@ def _run_modelgate_diff(args: argparse.Namespace) -> int:
     except (ModelGateIngestError, SbomError) as exc:
         print(f"modelgate-diff error: {exc}", file=sys.stderr)
         return EXIT_C_SCRM_ERROR
+    except Exception as exc:  # noqa: BLE001
+        print(f"modelgate-diff internal error: {exc}", file=sys.stderr)
+        return EXIT_INTERNAL_ERROR
 
-    if args.format == "markdown":
-        rendered = render_delta_markdown(delta)
-    elif args.format == "sarif":
-        rendered = render_delta_sarif(delta)
-    else:
-        rendered = json.dumps(delta, indent=2, sort_keys=True) + "\n"
-    out_path = cast(Path | None, args.out)
-    if out_path is not None:
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(rendered, encoding="utf-8")
-    else:
-        sys.stdout.write(rendered)
-    return 0
+    try:
+        if args.format == "markdown":
+            rendered = render_delta_markdown(delta)
+        elif args.format == "sarif":
+            rendered = render_delta_sarif(delta)
+        elif args.format == "summary":
+            rendered = render_delta_management_summary(delta)
+        else:
+            rendered = json.dumps(delta, indent=2, sort_keys=True) + "\n"
+        out_path = cast(Path | None, args.out)
+        if out_path is not None:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(rendered, encoding="utf-8")
+        else:
+            sys.stdout.write(rendered)
+
+        summary_path = cast(Path | None, getattr(args, "management_summary", None))
+        if summary_path is not None:
+            summary_path.parent.mkdir(parents=True, exist_ok=True)
+            summary_path.write_text(render_delta_management_summary(delta), encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001
+        print(f"modelgate-diff output error: {exc}", file=sys.stderr)
+        return EXIT_INTERNAL_ERROR
+
+    return classify_modelgate_diff_exit_code(delta)
 
 
 def _run_pilot(args: argparse.Namespace) -> int:

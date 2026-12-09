@@ -17,6 +17,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
+from aethelgard.errors import (
+    EXIT_MODELGATE_INCOMPLETE,
+    EXIT_MODELGATE_REVIEW_REQUIRED,
+)
 from aethelgard.sbom import (
     FORBIDDEN_SBOM_EXPORT_MARKERS,
     build_sbom_findings_report,
@@ -1053,6 +1057,43 @@ def migrate_legacy_delta(delta: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def classify_modelgate_diff_exit_code(delta: Mapping[str, Any]) -> int:
+    """Return a CI-ready exit code for a computed ModelGate delta audit.
+
+    Precedence (non-colliding with AethelGard global exit codes 0..11):
+      - 12 (EXIT_MODELGATE_REVIEW_REQUIRED): concrete findings/regressions requiring review
+        (new findings, escalated findings, severity regression, trust_remote_code regression,
+        or same_revision_different_analysis).
+      - 13 (EXIT_MODELGATE_INCOMPLETE): analysis is incomplete or unverifiable (incomplete/absent/
+        invalid current coverage, unverifiable findings, or missing repo/revision identity).
+      - 0: clean/successful analysis (complete valid coverage, no review triggers).
+    """
+    warnings = set(delta.get("warnings") or [])
+    has_review_findings = bool(
+        delta.get("new_findings")
+        or delta.get("escalated_findings")
+        or delta.get("severity_regression")
+        or delta.get("trust_remote_code_regression")
+        or "same_revision_different_analysis" in warnings
+    )
+    if has_review_findings:
+        return EXIT_MODELGATE_REVIEW_REQUIRED
+
+    curr_cov = delta.get("current_scan_coverage") or {}
+    curr_complete = curr_cov.get("complete") is True and coverage_state(curr_cov) == "valid"
+    has_incomplete = bool(
+        delta.get("unverifiable_findings")
+        or (not curr_complete)
+        or "missing_repo_identity" in warnings
+        or "missing_revision_metadata" in warnings
+        or delta.get("review_required")
+    )
+    if has_incomplete:
+        return EXIT_MODELGATE_INCOMPLETE
+
+    return 0
+
+
 def render_delta_markdown(delta: Mapping[str, Any]) -> str:
     """Render a concise human-review Markdown report for an AI supply-chain delta audit."""
     lines = [
@@ -1086,6 +1127,19 @@ def render_delta_markdown(delta: Mapping[str, Any]) -> str:
         for f in delta["escalated_findings"]:
             lines.append(f"- **`{f['rule_id']}`** at `{f['file']}:{f['line']}`: `{f['baseline_severity']}` -> `{f['severity']}`")
 
+    if delta.get("downgraded_findings"):
+        lines.extend(["", f"## Downgraded Findings ({len(delta['downgraded_findings'])})"])
+        for f in delta["downgraded_findings"]:
+            lines.append(f"- **`{f['rule_id']}`** at `{f['file']}:{f['line']}`: `{f['baseline_severity']}` -> `{f['severity']}`")
+
+    if delta.get("renamed_findings"):
+        lines.extend(["", f"## Renamed Findings ({len(delta['renamed_findings'])})"])
+        for f in delta["renamed_findings"]:
+            msg = f" — {f['message']}" if f.get("message") else ""
+            lines.append(
+                f"- **`{f['previous_rule_id']}` -> `{f['rule_id']}`** (`{f['severity']}`) at `{f['file']}:{f['line']}`{msg}"
+            )
+
     if delta.get("unverifiable_findings"):
         lines.extend(["", f"## Unverifiable Due to Incomplete Coverage ({len(delta['unverifiable_findings'])})"])
         for f in delta["unverifiable_findings"]:
@@ -1106,6 +1160,20 @@ def render_delta_markdown(delta: Mapping[str, Any]) -> str:
             lines.append(
                 f"- `{f['rule_id']}` at `{f['file']}:{f['line']}` — basis: `{f['absence_basis']}`"
             )
+
+    unchanged_list = list(delta.get("unchanged_findings") or [])
+    unchanged_count = int(delta.get("unchanged_finding_count", len(unchanged_list)))
+    lines.extend(["", f"## Unchanged Findings ({unchanged_count})"])
+    if unchanged_list:
+        for f in unchanged_list:
+            msg = f" — {f['message']}" if f.get("message") else ""
+            lines.append(
+                f"- **[{f['severity'].upper()}] `{f['rule_id']}`** at `{f['file']}:{f['line']}`{msg}"
+            )
+    elif unchanged_count > 0:
+        lines.append(f"- {unchanged_count} finding(s) unchanged from baseline.")
+    else:
+        lines.append("- None.")
     cov = delta.get("current_scan_coverage") or {}
     lines.extend(_render_not_verifiable(delta, cov))
     lines.extend(_render_provenance(delta))
@@ -1115,6 +1183,108 @@ def render_delta_markdown(delta: Mapping[str, Any]) -> str:
         for path, status in sorted((cov.get("artifact_status") or {}).items()):
             if status != "full":
                 lines.append(f"- `{path}`: {status}")
+    return "\n".join(lines) + "\n"
+
+
+def render_delta_management_summary(
+    delta: Mapping[str, Any],
+    *,
+    scanner_exit_codes: Mapping[str, int] | None = None,
+) -> str:
+    """Render an executive one-page Markdown management summary for a ModelGate delta audit."""
+    cov = delta.get("current_scan_coverage") or {}
+    cov_state = coverage_state(cov)
+    counts = cov.get("status_counts") or {}
+    not_inspected = sorted(p for p, s in (cov.get("artifact_status") or {}).items() if s != "full")
+    exit_code = classify_modelgate_diff_exit_code(delta)
+
+    if exit_code == EXIT_MODELGATE_REVIEW_REQUIRED:
+        decision = "**Manual review required before this update is used** (new/escalated findings or regressions detected)."
+    elif exit_code == EXIT_MODELGATE_INCOMPLETE:
+        decision = "**Manual review required before this update is used** (scan coverage or verification is incomplete)."
+    else:
+        decision = "No new or escalated findings; review the coverage limits below before relying on it."
+
+    new_findings = list(delta.get("new_findings") or [])
+    absent_findings = list(delta.get("absent_findings") or [])
+    sem = delta.get("semantic_change") or {}
+    unchanged_count = int(delta.get("unchanged_finding_count", len(delta.get("unchanged_findings") or [])))
+
+    lines = [
+        f"# Management summary — model update `{delta['model_repo_id']}`",
+        "",
+        f"Baseline revision `{str(delta['baseline_revision'])[:12]}` -> "
+        f"current revision `{str(delta['current_revision'])[:12]}` "
+        f"(tool `{delta.get('baseline_tool_version', 'unknown')}` -> `{delta.get('current_tool_version', 'unknown')}`).",
+        "",
+        "## Decision needed",
+        "",
+        decision,
+        "",
+        f"- CI exit status: `{exit_code}`",
+        "",
+        "## What changed",
+        "",
+        f"- New findings: **{len(new_findings)}**"
+        + (
+            " ("
+            + ", ".join(
+                f"{f['rule_id']} {f['severity']} in {f['file']}" for f in new_findings
+            )
+            + ")"
+            if new_findings
+            else ""
+        ),
+        f"- Escalated: {len(delta.get('escalated_findings') or [])}, "
+        f"downgraded: {len(delta.get('downgraded_findings') or [])}, "
+        f"renamed: {len(delta.get('renamed_findings') or [])}, "
+        f"unchanged: {unchanged_count}",
+        f"- No longer reported: {len(absent_findings)}"
+        + (
+            " ("
+            + ", ".join(f"{f['rule_id']}: {f['absence_basis']}" for f in absent_findings)
+            + ")"
+            if absent_findings
+            else ""
+        )
+        + ". This is **not** confirmation that a risk was fixed.",
+        f"- Could not be judged: {len(delta.get('unverifiable_findings') or [])}",
+        "- Analysis changed (findings digest): "
+        f"{sem.get('findings_digest_changed', 'unknown')}, "
+        f"coverage changed: {sem.get('coverage_digest_changed', 'unknown')}",
+        f"- `trust_remote_code` newly required: {delta.get('trust_remote_code_regression', False)}",
+    ]
+    if delta.get("warnings"):
+        lines.append(f"- Diagnostics / Warnings: {', '.join(delta['warnings'])}")
+
+    lines.extend(
+        [
+            "",
+            "## How much was inspected",
+            "",
+            f"- Coverage metadata: `{cov_state}` (complete: `{cov.get('complete', False)}`)",
+            "- Files: " + (", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "per-artifact counts unavailable"),
+            "- Not fully inspected: " + (", ".join(f"`{p}`" for p in not_inspected) or "none"),
+            "- Serialized model files are listed as *unsupported*: ModelGate does not open them.",
+        ]
+    )
+    if scanner_exit_codes:
+        lines.extend(
+            [
+                "",
+                "## Scanner exit codes (fail-on=high)",
+                "",
+                *(f"- {k}: {v}" for k, v in sorted(scanner_exit_codes.items())),
+            ]
+        )
+    lines.extend(
+        [
+            "",
+            "## Limits",
+            "",
+            str(delta.get("disclaimer") or MODELGATE_AUDIT_DISCLAIMER),
+        ]
+    )
     return "\n".join(lines) + "\n"
 
 

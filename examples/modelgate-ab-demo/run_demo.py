@@ -55,74 +55,6 @@ def git_head(repo: Path) -> str:
     return out.stdout.strip() or "unknown"
 
 
-def management_report(delta: dict, mg_exit: dict[str, int]) -> str:
-    cov = delta.get("current_scan_coverage") or {}
-    counts = cov.get("status_counts") or {}
-    not_inspected = sorted(p for p, s in (cov.get("artifact_status") or {}).items() if s != "full")
-    lines = [
-        f"# Management summary — model update `{delta['model_repo_id']}`",
-        "",
-        f"Baseline revision `{delta['baseline_revision'][:12]}` -> "
-        f"current revision `{delta['current_revision'][:12]}`.",
-        "",
-        "## Decision needed",
-        "",
-        (
-            "**Manual review required before this update is used.**"
-            if delta["review_required"]
-            else "No new or escalated finding; review the coverage gaps below before relying on it."
-        ),
-        "",
-        "## What changed",
-        "",
-        f"- New findings: **{len(delta['new_findings'])}**"
-        + (
-            " ("
-            + ", ".join(
-                f"{f['rule_id']} {f['severity']} in {f['file']}" for f in delta["new_findings"]
-            )
-            + ")"
-            if delta["new_findings"]
-            else ""
-        ),
-        f"- Escalated: {len(delta['escalated_findings'])}, "
-        f"downgraded: {len(delta['downgraded_findings'])}, "
-        f"renamed: {len(delta['renamed_findings'])}, "
-        f"unchanged: {delta['unchanged_finding_count']}",
-        f"- No longer reported: {len(delta['absent_findings'])}"
-        + (
-            " ("
-            + ", ".join(f"{f['rule_id']}: {f['absence_basis']}" for f in delta["absent_findings"])
-            + ")"
-            if delta["absent_findings"]
-            else ""
-        )
-        + ". This is **not** confirmation that a risk was fixed.",
-        f"- Could not be judged: {len(delta['unverifiable_findings'])}",
-        "- Analysis changed (findings digest): "
-        f"{delta['semantic_change']['findings_digest_changed']}, "
-        f"coverage changed: {delta['semantic_change']['coverage_digest_changed']}",
-        f"- `trust_remote_code` newly required: {delta['trust_remote_code_regression']}",
-        "",
-        "## How much was inspected",
-        "",
-        "- Files: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())),
-        "- Not fully inspected: " + (", ".join(f"`{p}`" for p in not_inspected) or "none"),
-        "- Serialized model files are listed as *unsupported*: ModelGate does not open them.",
-        "",
-        "## Scanner exit codes (fail-on=high)",
-        "",
-        *(f"- {k}: {v}" for k, v in sorted(mg_exit.items())),
-        "",
-        "## Limits",
-        "",
-        "Static, read-only pre-review of repository code and configuration. Not a certification,",
-        "not legal advice,",
-        "not a statement that the model is safe. Inputs are treated as untrusted data.",
-    ]
-    return "\n".join(lines) + "\n"
-
-
 def validate_artifacts(reports: Path, audit: Path) -> dict[str, str]:
     """Check every produced artefact against the vendored official schema."""
     sarif, cdx, mg = sarif_schema(), cyclonedx_16_schema(), modelgate_report_schema()
@@ -242,8 +174,14 @@ def main() -> int:
         "--current-rules",
         str(reports / "rules.json"),
     ]
-    for fmt, name in (("json", "delta.json"), ("markdown", "delta.md"), ("sarif", "delta.sarif")):
-        sh(
+    ag_exit: dict[str, int] = {}
+    for fmt, name in (
+        ("json", "delta.json"),
+        ("markdown", "delta.md"),
+        ("sarif", "delta.sarif"),
+        ("summary", "management-summary.md"),
+    ):
+        ag_exit[name] = sh(
             [
                 sys.executable,
                 "-m",
@@ -256,9 +194,10 @@ def main() -> int:
                 str(audit / name),
             ],
             env=env,
+            ok=(0, 12, 13),
         )
     # SARIF input path as well (the bridge accepts ModelGate SARIF reports).
-    sh(
+    ag_exit["delta-from-sarif.json"] = sh(
         [
             sys.executable,
             "-m",
@@ -274,9 +213,10 @@ def main() -> int:
             str(audit / "delta-from-sarif.json"),
         ],
         env=env,
+        ok=(0, 12, 13),
     )
 
-    sh(
+    ag_exit["rescan-check.json"] = sh(
         [
             sys.executable,
             "-m",
@@ -296,6 +236,7 @@ def main() -> int:
             str(audit / "rescan-check.json"),
         ],
         env=env,
+        ok=(0,),
     )
     rescan = json.loads((audit / "rescan-check.json").read_text(encoding="utf-8"))
     sc = rescan["semantic_change"]
@@ -312,14 +253,12 @@ def main() -> int:
         raise SystemExit(f"schema validation failed: {json.dumps(bad, indent=2)}")
 
     delta = json.loads((audit / "delta.json").read_text(encoding="utf-8"))
-    (audit / "management-summary.md").write_text(
-        management_report(delta, mg_exit), encoding="utf-8"
-    )
     manifest = {
         "modelgate_commit": git_head(mg_repo),
         "aethelgard_commit": git_head(REPO_ROOT),
         "revisions": {"rev-a": REV_A, "rev-b": REV_B},
         "modelgate_exit_codes": mg_exit,
+        "aethelgard_exit_codes": ag_exit,
         "files": {
             str(p.relative_to(out)).replace("\\", "/"): sha256(p)
             for p in sorted(list(reports.iterdir()) + list(audit.iterdir()))

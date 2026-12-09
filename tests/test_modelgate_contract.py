@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from aethelgard.cli import main as cli_main
+from aethelgard.cli import MODELGATE_REVIEW_REQUIRED_EXIT_CODE, main as cli_main
 from aethelgard.jsonschema_lite import (
     SchemaSet,
     UnsupportedSchemaKeyword,
@@ -440,7 +440,7 @@ def test_delta_sarif_validates_and_every_result_carries_baseline_state(tmp_path:
             str(out),
         ]
     )
-    assert rc == 0
+    assert rc == MODELGATE_REVIEW_REQUIRED_EXIT_CODE
     log = _load(out)
     assert sarif_schema().validate(log) == []
     results = log["runs"][0]["results"]

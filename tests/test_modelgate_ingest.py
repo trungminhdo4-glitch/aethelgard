@@ -8,12 +8,20 @@ from pathlib import Path
 
 import pytest
 
-from aethelgard.cli import main as cli_main
+from aethelgard.cli import (
+    C_SCRM_ERROR_EXIT_CODE,
+    MODELGATE_INCOMPLETE_EXIT_CODE,
+    MODELGATE_REVIEW_REQUIRED_EXIT_CODE,
+    main as cli_main,
+)
+from aethelgard.errors import EXIT_INTERNAL_ERROR
 from aethelgard.modelgate_ingest import (
     ModelGateIngestError,
+    classify_modelgate_diff_exit_code,
     diff_modelgate_snapshots,
     ingest_modelgate_snapshot,
     load_rule_catalog,
+    render_delta_management_summary,
     render_delta_markdown,
 )
 
@@ -88,7 +96,7 @@ def test_real_producer_golden_fixtures_manifest_and_cli_diff(tmp_path: Path) -> 
         "--format", "json",
         "--out", str(out_json),
     ])
-    assert rc == 0
+    assert rc == MODELGATE_REVIEW_REQUIRED_EXIT_CODE
     delta = json.loads(out_json.read_text(encoding="utf-8"))
     assert delta["model_repo_id"] == "org/demo-model"
     assert delta["revision_changed"] is True
@@ -106,7 +114,7 @@ def test_real_producer_golden_fixtures_manifest_and_cli_diff(tmp_path: Path) -> 
         "--format", "markdown",
         "--out", str(out_md),
     ])
-    assert rc_md == 0
+    assert rc_md == MODELGATE_REVIEW_REQUIRED_EXIT_CODE
     md = out_md.read_text(encoding="utf-8")
     assert "MG-CMD-002" in md
     assert "project-internal IDs; not a compliance certification" in md
@@ -121,7 +129,7 @@ def test_real_producer_sarif_golden_fixtures_diff(tmp_path: Path) -> None:
         "--format", "json",
         "--out", str(out_json),
     ])
-    assert rc == 0
+    assert rc == MODELGATE_REVIEW_REQUIRED_EXIT_CODE
     delta = json.loads(out_json.read_text(encoding="utf-8"))
     assert any(f["rule_id"] == "MG-CMD-002" for f in delta["new_findings"])
 
@@ -312,7 +320,7 @@ def test_sarif_delta_export_uses_standard_baseline_states(tmp_path: Path) -> Non
             *("--format", "sarif", "--out", str(out)),
         ]
     )
-    assert rc == 0
+    assert rc == MODELGATE_REVIEW_REQUIRED_EXIT_CODE
     log = json.loads(out.read_text(encoding="utf-8"))
     assert log["version"] == "2.1.0"
     states = {r["ruleId"]: r for r in log["runs"][0]["results"]}
@@ -327,3 +335,172 @@ def test_sarif_delta_export_uses_standard_baseline_states(tmp_path: Path) -> Non
     assert gone["properties"]["absence_basis"] == "repository_rescanned_complete_scope"
     seen = {r["baselineState"] for r in log["runs"][0]["results"]}
     assert seen <= {"new", "unchanged", "updated", "absent"}
+
+
+def test_markdown_renders_downgraded_renamed_and_unchanged_findings(tmp_path: Path) -> None:
+    base_p = _write_json(
+        tmp_path / "base.json",
+        _make_report(
+            revision="rev-a",
+            findings=[
+                {"rule": "MG-SAME", "severity": "low", "file": "a.py", "line": 1, "message": "still here"},
+                {"rule": "MG-DOWN", "severity": "high", "file": "a.py", "line": 3, "message": "lowered"},
+                {"rule": "MG-OLDNAME", "severity": "medium", "file": "a.py", "line": 4, "message": "renamed rule"},
+            ],
+            scan_complete=True,
+        ),
+    )
+    curr_p = _write_json(
+        tmp_path / "curr.json",
+        _make_report(
+            revision="rev-b",
+            findings=[
+                {"rule": "MG-SAME", "severity": "low", "file": "a.py", "line": 1, "message": "still here"},
+                {"rule": "MG-DOWN", "severity": "low", "file": "a.py", "line": 3, "message": "lowered"},
+                {"rule": "MG-NEWNAME", "severity": "medium", "file": "a.py", "line": 4, "message": "renamed rule"},
+            ],
+            scan_complete=True,
+        ),
+    )
+    delta = diff_modelgate_snapshots(ingest_modelgate_snapshot(base_p), ingest_modelgate_snapshot(curr_p))
+    md = render_delta_markdown(delta)
+    assert "## Downgraded Findings (1)" in md
+    assert "`MG-DOWN`" in md and "`high` -> `low`" in md
+    assert "## Renamed Findings (1)" in md
+    assert "`MG-OLDNAME` -> `MG-NEWNAME`" in md
+    assert "## Unchanged Findings (1)" in md
+    assert "`MG-SAME`" in md and "still here" in md
+
+    # Count-only fallback when unchanged_findings list is omitted
+    compact = dict(delta)
+    compact["unchanged_findings"] = []
+    compact["unchanged_finding_count"] = 3
+    md_compact = render_delta_markdown(compact)
+    assert "## Unchanged Findings (3)" in md_compact
+    assert "3 finding(s) unchanged from baseline." in md_compact
+
+
+def test_cli_management_summary_format_and_sidecar(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    bp = _write_json(tmp_path / "b.json", _make_report(revision="rev-a", findings=[]))
+    cp = _write_json(
+        tmp_path / "c.json",
+        _make_report(
+            revision="rev-b",
+            findings=[{"rule": "MG-CMD-002", "severity": "critical", "file": "m.py", "line": 9, "message": "subproc"}],
+        ),
+    )
+    # 1. --format summary to stdout
+    rc = cli_main(["modelgate-diff", "--baseline", str(bp), "--current", str(cp), "--format", "summary"])
+    assert rc == MODELGATE_REVIEW_REQUIRED_EXIT_CODE
+    out = capsys.readouterr().out
+    assert "# Management summary — model update `org/model-x`" in out
+    assert "Manual review required" in out
+    assert "MG-CMD-002 critical in m.py" in out
+    assert f"CI exit status: `{MODELGATE_REVIEW_REQUIRED_EXIT_CODE}`" in out
+
+    # 2. --format json + --management-summary sidecar file
+    out_json = tmp_path / "delta.json"
+    out_sum = tmp_path / "summary.md"
+    rc2 = cli_main(
+        [
+            "modelgate-diff",
+            "--baseline",
+            str(bp),
+            "--current",
+            str(cp),
+            "--format",
+            "json",
+            "--out",
+            str(out_json),
+            "--management-summary",
+            str(out_sum),
+        ]
+    )
+    assert rc2 == MODELGATE_REVIEW_REQUIRED_EXIT_CODE
+    assert json.loads(out_json.read_text(encoding="utf-8"))["review_required"] is True
+    summary_text = out_sum.read_text(encoding="utf-8")
+    assert "Manual review required" in summary_text
+    assert "## How much was inspected" in summary_text
+
+    # 3. Optional scanner_exit_codes section in API helper
+    delta = json.loads(out_json.read_text(encoding="utf-8"))
+    with_codes = render_delta_management_summary(delta, scanner_exit_codes={"rev-b.json": 1})
+    assert "## Scanner exit codes (fail-on=high)" in with_codes
+    assert "- rev-b.json: 1" in with_codes
+
+
+def test_cli_exit_codes_all_five_categories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clean_base = _write_json(
+        tmp_path / "clean_base.json",
+        _make_report(
+            revision="rev-1",
+            findings=[{"rule": "MG-LOW", "severity": "low", "file": "a.py", "line": 1, "message": "ok"}],
+            scan_complete=True,
+        ),
+    )
+    clean_curr = _write_json(
+        tmp_path / "clean_curr.json",
+        _make_report(
+            revision="rev-2",
+            findings=[{"rule": "MG-LOW", "severity": "low", "file": "a.py", "line": 1, "message": "ok"}],
+            scan_complete=True,
+        ),
+    )
+    # 1. Clean / successful analysis -> 0
+    assert cli_main(["modelgate-diff", "--baseline", str(clean_base), "--current", str(clean_curr), "--out", str(tmp_path / "clean.json")]) == 0
+
+    # 2. Findings requiring review -> 12
+    review_curr = _write_json(
+        tmp_path / "review_curr.json",
+        _make_report(
+            revision="rev-2",
+            findings=[
+                {"rule": "MG-LOW", "severity": "low", "file": "a.py", "line": 1, "message": "ok"},
+                {"rule": "MG-NEW", "severity": "high", "file": "a.py", "line": 2, "message": "new"},
+            ],
+            scan_complete=True,
+        ),
+    )
+    assert cli_main(["modelgate-diff", "--baseline", str(clean_base), "--current", str(review_curr), "--out", str(tmp_path / "rev.json")]) == MODELGATE_REVIEW_REQUIRED_EXIT_CODE
+
+    # 3. Incomplete or unverifiable analysis -> 13
+    incomplete_curr = _write_json(
+        tmp_path / "incomplete_curr.json",
+        _make_report(
+            revision="rev-2",
+            findings=[{"rule": "MG-LOW", "severity": "low", "file": "a.py", "line": 1, "message": "ok"}],
+            scan_complete=False,
+            unverified_reasons=["file_limit_reached"],
+        ),
+    )
+    assert cli_main(["modelgate-diff", "--baseline", str(clean_base), "--current", str(incomplete_curr), "--out", str(tmp_path / "inc.json")]) == MODELGATE_INCOMPLETE_EXIT_CODE
+
+    # Precedence: concrete new finding + incomplete coverage -> 12 (findings requiring review)
+    both_curr = _write_json(
+        tmp_path / "both_curr.json",
+        _make_report(
+            revision="rev-2",
+            findings=[{"rule": "MG-NEW", "severity": "critical", "file": "a.py", "line": 5, "message": "new"}],
+            scan_complete=False,
+            unverified_reasons=["file_limit_reached"],
+        ),
+    )
+    both_delta = diff_modelgate_snapshots(ingest_modelgate_snapshot(clean_base), ingest_modelgate_snapshot(both_curr))
+    assert classify_modelgate_diff_exit_code(both_delta) == MODELGATE_REVIEW_REQUIRED_EXIT_CODE
+
+    # 4a. Invalid input file -> 5 (EXIT_C_SCRM_ERROR)
+    bad_json = tmp_path / "bad.json"
+    bad_json.write_text("{not valid json", encoding="utf-8")
+    assert cli_main(["modelgate-diff", "--baseline", str(bad_json), "--current", str(clean_curr)]) == C_SCRM_ERROR_EXIT_CODE
+
+    # 4b. Invalid CLI usage -> argparse SystemExit(2)
+    with pytest.raises(SystemExit) as exc_info:
+        cli_main(["modelgate-diff", "--baseline", str(clean_base), "--format", "bogus"])
+    assert exc_info.value.code == 2
+
+    # 5. Technical / internal error -> 1 (EXIT_INTERNAL_ERROR)
+    def _boom(*_args: object, **_kwargs: object) -> dict:
+        raise RuntimeError("simulated internal failure")
+
+    monkeypatch.setattr("aethelgard.cli.diff_modelgate_snapshots", _boom)
+    assert cli_main(["modelgate-diff", "--baseline", str(clean_base), "--current", str(clean_curr)]) == EXIT_INTERNAL_ERROR

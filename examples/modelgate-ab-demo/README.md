@@ -39,15 +39,17 @@ Start with `audit/delta.md`:
 | Section | What it tells you |
 |---|---|
 | header | revisions, scanner versions, whether manual review is required |
-| New / Escalated Findings | what got riskier (here: a new **critical** `subprocess` pattern, `trust_remote_code` newly enabled) |
+| New / Escalated / Downgraded / Renamed / Unchanged Findings | full 7-state delta (here: a new **critical** `subprocess` pattern, `trust_remote_code` newly enabled, plus downgraded, renamed, and unchanged findings) |
 | Absent in Current Scan | findings the scanner no longer reports, each with its basis — **not** proof of a fix (`remediation_verified=false`) |
 | Unverifiable | missing findings that could not be judged (scanner/rule change, file not fully scanned, coverage unknown) |
 | **What This Audit Could Not Verify** | always present: partial / not checked / unsupported files, rule families not fully applied, missing or contradictory coverage metadata |
 | Provenance | per side: repository@revision, producer, scan time, report file hash, findings digest, coverage digest |
 
-`audit/management-summary.md` is the same in decision form. Machine consumers use
+`audit/management-summary.md` is produced directly by `aethelgard modelgate-diff --format summary` (or `--management-summary <path>` alongside another format). Machine consumers use
 `audit/delta.json` or `audit/delta.sarif` (`baselineState` new / unchanged / updated / absent;
 all custom data in `properties`).
+
+CI exit codes of `aethelgard modelgate-diff`: `0` clean, `12` findings requiring review, `13` incomplete/unverifiable analysis, `5` invalid input, `2` CLI usage error, `1` technical/internal error. In this demo, `rev-a -> rev-b` exits `12` (expected) and the clean rescan check exits `0`.
 
 What you should see in this demo:
 
