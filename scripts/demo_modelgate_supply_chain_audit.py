@@ -32,10 +32,22 @@ def run_demo() -> dict:
                 {
                     "schema_version": "1.0",
                     "tool": {"name": "modelgate", "version": "0.1.0", "mode": "static-read-only"},
-                    "repo": {"id": "synthetic-lab/text-encoder-demo", "type": "model", "revision": "rev-0001"},
+                    "repo": {
+                        "id": "synthetic-lab/text-encoder-demo",
+                        "type": "model",
+                        "revision": "rev-0001",
+                    },
                     "trust_remote_code": {"required": False, "documented": False},
                     "findings": [],
-                    "summary": {"info": 0, "low": 0, "medium": 0, "high": 0, "critical": 0, "worst": "none", "exit_code": 0},
+                    "summary": {
+                        "info": 0,
+                        "low": 0,
+                        "medium": 0,
+                        "high": 0,
+                        "critical": 0,
+                        "worst": "none",
+                        "exit_code": 0,
+                    },
                 },
                 indent=2,
             ),
@@ -81,7 +93,9 @@ def run_demo() -> dict:
                             "severity": "high",
                             "file": "modeling_custom.py",
                             "line": 27,
-                            "message": "Static deserialization pattern (joblib.load) in auto_map target",
+                            "message": (
+                                "Static deserialization pattern (joblib.load) in auto_map target"
+                            ),
                         },
                         {
                             "rule_id": "MG-EXEC-001",
@@ -91,7 +105,15 @@ def run_demo() -> dict:
                             "message": "Static command execution pattern in auto_map target",
                         },
                     ],
-                    "summary": {"info": 0, "low": 0, "medium": 0, "high": 1, "critical": 1, "worst": "critical", "exit_code": 1},
+                    "summary": {
+                        "info": 0,
+                        "low": 0,
+                        "medium": 0,
+                        "high": 1,
+                        "critical": 1,
+                        "worst": "critical",
+                        "exit_code": 1,
+                    },
                 },
                 indent=2,
             ),
