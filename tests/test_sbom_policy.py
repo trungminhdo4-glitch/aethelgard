@@ -136,6 +136,29 @@ def test_load_sbom_policy_valid_and_fail_closed(tmp_path: Path) -> None:
     with pytest.raises(SbomError):
         load_sbom_policy(bad)
 
+    typo = tmp_path / "typo.json"
+    typo.write_text(json.dumps({"deny_licenses": ["GPL-3.0-only"]}), encoding="utf-8")
+    with pytest.raises(SbomError, match="unknown SBOM policy key"):
+        load_sbom_policy(typo)
+
+
+def test_denied_purl_respects_boundary_and_markdown_escapes_pipes() -> None:
+    base = _inv("base", [])
+    curr = _inv(
+        "curr",
+        [
+            _comp("c1", "evil-twin", "1.0.0", "pkg:npm/evil-twin@1.0.0"),
+            _comp("c2", "bad|pkg", "1.0.0", "pkg:npm/evil@1.0.0"),
+        ],
+    )
+    diff = compare_sbom_inventories(base, curr)
+    res = evaluate_sbom_diff_policy(diff, SbomDiffPolicy(denied_purls=("pkg:npm/evil",)))
+    violations = cast(list[dict[str, str]], res["violations"])
+    assert len(violations) == 1
+    assert violations[0]["component"] == "bad|pkg@1.0.0"
+    md = render_sbom_policy_markdown(res)
+    assert "bad\\|pkg@1.0.0" in md
+
 
 def test_large_sbom_diff_and_policy_scaling_2000_components() -> None:
     base_comps = [

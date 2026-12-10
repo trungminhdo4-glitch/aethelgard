@@ -78,6 +78,18 @@ def _parse_bool(raw: object, default: bool, field_name: str) -> bool:
     return raw
 
 
+_ALLOWED_POLICY_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "forbid_same_version_checksum_change",
+        "forbid_removed_licenses",
+        "denied_licenses",
+        "denied_purls",
+        "max_new_gaps",
+        "max_added_components",
+    }
+)
+
+
 def load_sbom_policy(path: Path | str) -> SbomDiffPolicy:
     """Load and validate an SBOM diff policy JSON file (fail-closed)."""
     source = Path(path)
@@ -90,6 +102,9 @@ def load_sbom_policy(path: Path | str) -> SbomDiffPolicy:
     if not isinstance(raw, Mapping):
         raise SbomError("SBOM policy must be a JSON object")
     data = cast(Mapping[str, object], raw)
+    unknown = sorted(str(k) for k in data if k not in _ALLOWED_POLICY_KEYS)
+    if unknown:
+        raise SbomError(f"unknown SBOM policy key(s): {', '.join(unknown)}")
     return SbomDiffPolicy(
         forbid_same_version_checksum_change=_parse_bool(
             data.get("forbid_same_version_checksum_change"),
@@ -117,7 +132,9 @@ def _matches_denied_purl(purl: str, denied_prefixes: tuple[str, ...]) -> str | N
         return None
     for prefix in denied_prefixes:
         p = prefix.casefold()
-        if norm == p or norm.startswith(p):
+        if norm == p:
+            return prefix
+        if norm.startswith(p) and (p.endswith("/") or norm[len(p)] in ("/", "@", "?", "#")):
             return prefix
     return None
 
@@ -263,18 +280,22 @@ def evaluate_sbom_diff_policy(
         violations,
     )
 
-    new_gap_count = int(cast(int, summary.get("new_gap_count", 0)))
-    if policy.max_new_gaps is not None and new_gap_count > policy.max_new_gaps:
+    raw_new_gaps = summary.get("new_gap_count", 0)
+    if isinstance(raw_new_gaps, bool) or not isinstance(raw_new_gaps, int):
+        raise SbomError("SBOM diff summary 'new_gap_count' must be an integer")
+    if policy.max_new_gaps is not None and raw_new_gaps > policy.max_new_gaps:
         detail = (
-            f"newly introduced metadata gaps ({new_gap_count}) "
+            f"newly introduced metadata gaps ({raw_new_gaps}) "
             f"exceed limit ({policy.max_new_gaps})"
         )
         violations.append(_violation("SBOM-POL-005", "medium", "<sbom>", detail))
 
-    added_count = int(cast(int, summary.get("added_count", 0)))
-    if policy.max_added_components is not None and added_count > policy.max_added_components:
+    raw_added = summary.get("added_count", 0)
+    if isinstance(raw_added, bool) or not isinstance(raw_added, int):
+        raise SbomError("SBOM diff summary 'added_count' must be an integer")
+    if policy.max_added_components is not None and raw_added > policy.max_added_components:
         detail = (
-            f"added components ({added_count}) "
+            f"added components ({raw_added}) "
             f"exceed limit ({policy.max_added_components})"
         )
         violations.append(_violation("SBOM-POL-006", "low", "<sbom>", detail))
@@ -306,6 +327,10 @@ def evaluate_sbom_diff_policy(
     }
 
 
+def _md_cell(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("|", "\\|").replace("`", "'").replace("\r", " ").replace("\n", " ")
+
+
 def render_sbom_policy_markdown(evaluation: Mapping[str, object]) -> str:
     """Render a deterministic Markdown policy verdict for CI/PR review."""
     decision = str(evaluation.get("decision", "deny")).upper()
@@ -330,8 +355,10 @@ def render_sbom_policy_markdown(evaluation: Mapping[str, object]) -> str:
         )
     )
     for v in violations:
-        lines.append(
-            f"| `{v['severity']}` | `{v['rule_id']}` | `{v['component']}` | {v['detail']} |"
-        )
+        sev = _md_cell(v["severity"])
+        rid = _md_cell(v["rule_id"])
+        comp = _md_cell(v["component"])
+        det = _md_cell(v["detail"])
+        lines.append(f"| `{sev}` | `{rid}` | `{comp}` | {det} |")
     lines.append("")
     return "\n".join(lines)
