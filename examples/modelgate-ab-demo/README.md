@@ -49,7 +49,7 @@ Start with `audit/delta.md`:
 `audit/delta.json` or `audit/delta.sarif` (`baselineState` new / unchanged / updated / absent;
 all custom data in `properties`).
 
-CI exit codes of `aethelgard modelgate-diff`: `0` clean, `12` findings requiring review, `13` incomplete/unverifiable analysis, `5` invalid input, `2` CLI usage error, `1` technical/internal error. In this demo, `rev-a -> rev-b` exits `12` (expected) and the clean rescan check exits `0`.
+CI exit codes of `aethelgard modelgate-diff`: `0` no gate triggered (not a safety guarantee), `12` findings requiring review, `13` incomplete/unverifiable analysis, `5` invalid input, `2` CLI usage error, `1` technical/internal error. In this demo, `rev-a -> rev-b` exits `12` (expected) and the unchanged rescan check exits `0`. With `--strict-coverage` the rescan still exits `0` (state `sufficient_for_rule`: the Safetensors header was inspected, its payload was not), and `rev-a -> rev-b` still exits `12` but reports the strict state `unsupported_relevant` for `pytorch_model.bin`; see `docs/modelgate-provenance.md`.
 
 What you should see in this demo:
 
