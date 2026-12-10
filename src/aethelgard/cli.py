@@ -720,10 +720,30 @@ def build_parser() -> argparse.ArgumentParser:
         "modelgate-diff",
         help="Compare two ModelGate JSON/SARIF reports (and optional CycloneDX 1.6 SBOMs) offline.",
     )
-    mg_diff_parser.add_argument("--baseline", required=True, type=Path, help="Baseline ModelGate JSON or SARIF report.")
-    mg_diff_parser.add_argument("--current", required=True, type=Path, help="Current ModelGate JSON or SARIF report.")
-    mg_diff_parser.add_argument("--baseline-sbom", type=Path, default=None, help="Optional baseline CycloneDX 1.6 SBOM.")
-    mg_diff_parser.add_argument("--current-sbom", type=Path, default=None, help="Optional current CycloneDX 1.6 SBOM.")
+    mg_diff_parser.add_argument(
+        "--baseline",
+        required=True,
+        type=Path,
+        help="Baseline ModelGate JSON or SARIF report.",
+    )
+    mg_diff_parser.add_argument(
+        "--current",
+        required=True,
+        type=Path,
+        help="Current ModelGate JSON or SARIF report.",
+    )
+    mg_diff_parser.add_argument(
+        "--baseline-sbom",
+        type=Path,
+        default=None,
+        help="Optional baseline CycloneDX 1.6 SBOM.",
+    )
+    mg_diff_parser.add_argument(
+        "--current-sbom",
+        type=Path,
+        default=None,
+        help="Optional current CycloneDX 1.6 SBOM.",
+    )
     mg_diff_parser.add_argument(
         "--format",
         choices=("json", "markdown", "sarif", "summary"),
@@ -751,11 +771,19 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional `modelgate rules --format json` output of the current scanner version.",
     )
-    mg_diff_parser.add_argument("--out", type=Path, default=None, help="Optional output file (defaults to stdout).")
+    mg_diff_parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Optional output file (defaults to stdout).",
+    )
     mg_diff_parser.add_argument(
         "--allow-repo-mismatch",
         action="store_true",
-        help="Allow comparing reports from different model repositories (emits warning instead of failing).",
+        help=(
+            "Allow comparing reports from different model repositories "
+            "(emits warning instead of failing)."
+        ),
     )
 
     public_data_parser = subparsers.add_parser(
@@ -1252,7 +1280,7 @@ def _run_modelgate_diff(args: argparse.Namespace) -> int:
     except (ModelGateIngestError, SbomError) as exc:
         print(f"modelgate-diff error: {exc}", file=sys.stderr)
         return EXIT_C_SCRM_ERROR
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         print(f"modelgate-diff internal error: {exc}", file=sys.stderr)
         return EXIT_INTERNAL_ERROR
 
@@ -1276,7 +1304,7 @@ def _run_modelgate_diff(args: argparse.Namespace) -> int:
         if summary_path is not None:
             summary_path.parent.mkdir(parents=True, exist_ok=True)
             summary_path.write_text(render_delta_management_summary(delta), encoding="utf-8")
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         print(f"modelgate-diff output error: {exc}", file=sys.stderr)
         return EXIT_INTERNAL_ERROR
 

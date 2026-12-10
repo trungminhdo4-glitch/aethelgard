@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from aethelgard.errors import (
+    EXIT_C_SCRM_ERROR,
     EXIT_MODELGATE_INCOMPLETE,
     EXIT_MODELGATE_REVIEW_REQUIRED,
 )
@@ -60,22 +61,33 @@ MODELGATE_INTERNAL_CONTROL_MAPPINGS: Final[tuple[dict[str, str], ...]] = (
     {
         "internal_id": "NIS2-SCRM-03",
         "kind": "project_internal_catalog_id",
-        "reference_framework": "Directive (EU) 2022/2555 (NIS2) Art. 21(2)(d) — Supply-chain security",
-        "note": "Project-internal AethelGard catalog mapping; static scan output does NOT constitute NIS2 legal compliance.",
+        "reference_framework": (
+            "Directive (EU) 2022/2555 (NIS2) Art. 21(2)(d) — Supply-chain security"
+        ),
+        "note": (
+            "Project-internal AethelGard catalog mapping; static scan output does NOT "
+            "constitute NIS2 legal compliance."
+        ),
     },
     {
         "internal_id": "OWASP-AISVS-SC",
         "kind": "project_internal_catalog_id",
-        "reference_framework": "OWASP AI Security Verification Standard (AISVS) — Supply Chain / Model Provenance",
-        "note": "Project-internal mapping to voluntary security guidance; not an external audit or certification.",
+        "reference_framework": (
+            "OWASP AI Security Verification Standard (AISVS) — Supply Chain / Model Provenance"
+        ),
+        "note": (
+            "Project-internal mapping to voluntary security guidance; not an external audit "
+            "or certification."
+        ),
     },
 )
 
 MODELGATE_AUDIT_DISCLAIMER: Final[str] = (
-    "Offline static AI supply-chain pre-review only. Input scanner reports are treated as untrusted "
-    "data; a valid schema does NOT prove that a scan actually executed or was untampered. "
-    "A static finding is not a complete security proof, and a clean scan does not guarantee absence "
-    "of malicious behavior. This report is not legal advice, not a certification, and not a NIS2/EU-AI-Act/AISVS compliance decision."
+    "Offline static AI supply-chain pre-review only. Input scanner reports are treated as "
+    "untrusted data; a valid schema does NOT prove that a scan actually executed or was "
+    "untampered. A static finding is not a complete security proof, and a clean scan does not "
+    "guarantee absence of malicious behavior. This report is not legal advice, not a "
+    "certification, and not a NIS2/EU-AI-Act/AISVS compliance decision."
 )
 
 SEVERITY_RANK: Final[dict[str, int]] = {
@@ -131,7 +143,9 @@ def _assert_no_forbidden_markers(payload: Mapping[str, Any]) -> None:
     blob = json.dumps(payload, sort_keys=True, ensure_ascii=True).lower()
     for marker in FORBIDDEN_SBOM_EXPORT_MARKERS:
         if marker in blob:
-            raise ModelGateIngestError(f"Export safety check failed: forbidden marker {marker!r} present")
+            raise ModelGateIngestError(
+                f"Export safety check failed: forbidden marker {marker!r} present"
+            )
 
 
 def _read_bounded_json(report_path: Path | str) -> tuple[dict[str, Any], str]:
@@ -172,6 +186,49 @@ def _repo_from_url(url: Any) -> tuple[str, str]:
     return rest, repo_type
 
 
+def _extract_sarif_location(res: Mapping[str, Any]) -> tuple[str, int]:
+    file_path = ""
+    line_no = 0
+    locs = res.get("locations")
+    if isinstance(locs, list) and locs and isinstance(locs[0], dict):
+        phys = locs[0].get("physicalLocation") or {}
+        if isinstance(phys, dict):
+            art = phys.get("artifactLocation") or {}
+            if isinstance(art, dict):
+                file_path = str(art.get("uri") or "")
+            reg = phys.get("region") or {}
+            if isinstance(reg, dict):
+                line_no = int(reg.get("startLine") or 0)
+    return file_path, line_no
+
+
+def _normalize_sarif_result(res: Mapping[str, Any], counts: dict[str, int]) -> dict[str, Any]:
+    rule_id = str(res.get("ruleId") or "UNKNOWN")
+    level = str(res.get("level") or "warning").lower()
+    res_props: dict[str, Any] = (
+        res["properties"] if isinstance(res.get("properties"), dict) else {}
+    )
+    sev = str(res_props.get("severity") or _SARIF_LEVEL_MAP.get(level, "medium")).lower()
+    if sev not in counts:
+        sev = "medium"
+    counts[sev] += 1
+    file_path, line_no = _extract_sarif_location(res)
+    msg_obj = res.get("message")
+    msg_text = str(msg_obj.get("text") if isinstance(msg_obj, dict) else (msg_obj or ""))
+    pfp: dict[str, Any] = (
+        res["partialFingerprints"] if isinstance(res.get("partialFingerprints"), dict) else {}
+    )
+    sarif_fp = next((str(v) for v in pfp.values() if isinstance(v, str) and v.strip()), None)
+    return {
+        "rule": rule_id,
+        "severity": sev,
+        "file": file_path,
+        "line": line_no,
+        "message": msg_text,
+        "sarif_fingerprint": sarif_fp,
+    }
+
+
 def _normalize_sarif_report(raw: Mapping[str, Any]) -> dict[str, Any]:
     """Convert a ModelGate-produced SARIF 2.1.0 document into canonical ModelGate report dict."""
     if str(raw.get("version") or "") != "2.1.0":
@@ -180,15 +237,25 @@ def _normalize_sarif_report(raw: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(runs, list) or not runs or not isinstance(runs[0], dict):
         raise ModelGateIngestError("SARIF report must contain at least one run object")
     run0 = runs[0]
-    driver = ((run0.get("tool") or {}).get("driver") or {}) if isinstance(run0.get("tool"), dict) else {}
+    driver = (
+        ((run0.get("tool") or {}).get("driver") or {}) if isinstance(run0.get("tool"), dict) else {}
+    )
     tool_name = str(driver.get("name") or "").lower()
     if tool_name != "modelgate":
-        raise ModelGateIngestError(f"SARIF tool.driver.name must be 'modelgate' (got {tool_name!r})")
+        raise ModelGateIngestError(
+            f"SARIF tool.driver.name must be 'modelgate' (got {tool_name!r})"
+        )
 
     props: dict[str, Any] = run0["properties"] if isinstance(run0.get("properties"), dict) else {}
-    inv_props = {}
-    if isinstance(run0.get("invocations"), list) and run0["invocations"] and isinstance(run0["invocations"][0], dict):
-        inv_props = run0["invocations"][0].get("properties") or {}
+    inv_props: dict[str, Any] = {}
+    scan_time = None
+    invocations = run0.get("invocations")
+    if isinstance(invocations, list) and invocations and isinstance(invocations[0], dict):
+        raw_inv_props = invocations[0].get("properties")
+        if isinstance(raw_inv_props, dict):
+            inv_props = raw_inv_props
+        end = invocations[0].get("endTimeUtc")
+        scan_time = str(end) if isinstance(end, str) and end else None
 
     repo_id = str(props.get("repo_id") or inv_props.get("repo_id") or "")
     repo_type = "model"
@@ -196,59 +263,18 @@ def _normalize_sarif_report(raw: Mapping[str, Any]) -> dict[str, Any]:
         # SARIF from ModelGate before phase 16 carries only the canonical repository URL.
         repo_id, repo_type = _repo_from_url(inv_props.get("repository"))
     revision = str(props.get("revision") or inv_props.get("revision") or "unknown")
-    scan_time = None
-    invocations = run0.get("invocations")
-    if isinstance(invocations, list) and invocations and isinstance(invocations[0], dict):
-        end = invocations[0].get("endTimeUtc")
-        scan_time = str(end) if isinstance(end, str) and end else None
 
-    findings_list: list[dict[str, Any]] = []
     counts = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
-    for res in run0.get("results") or []:
-        if not isinstance(res, dict):
-            continue
-        rule_id = str(res.get("ruleId") or "UNKNOWN")
-        level = str(res.get("level") or "warning").lower()
-        res_props = res.get("properties") if isinstance(res.get("properties"), dict) else {}
-        sev = str(res_props.get("severity") or _SARIF_LEVEL_MAP.get(level, "medium")).lower()
-        if sev not in counts:
-            sev = "medium"
-        counts[sev] += 1
+    findings_list = [
+        _normalize_sarif_result(res, counts)
+        for res in (run0.get("results") or [])
+        if isinstance(res, dict)
+    ]
 
-        file_path = ""
-        line_no = 0
-        locs = res.get("locations")
-        if isinstance(locs, list) and locs and isinstance(locs[0], dict):
-            phys = locs[0].get("physicalLocation") or {}
-            if isinstance(phys, dict):
-                art = phys.get("artifactLocation") or {}
-                if isinstance(art, dict):
-                    file_path = str(art.get("uri") or "")
-                reg = phys.get("region") or {}
-                if isinstance(reg, dict):
-                    line_no = int(reg.get("startLine") or 0)
-
-        msg_obj = res.get("message")
-        msg_text = str(msg_obj.get("text") if isinstance(msg_obj, dict) else (msg_obj or ""))
-        pfp = res.get("partialFingerprints") if isinstance(res.get("partialFingerprints"), dict) else {}
-        sarif_fp = next((str(v) for v in pfp.values() if isinstance(v, str) and v.strip()), None)
-
-        findings_list.append(
-            {
-                "rule": rule_id,
-                "severity": sev,
-                "file": file_path,
-                "line": line_no,
-                "message": msg_text,
-                "sarif_fingerprint": sarif_fp,
-            }
-        )
-
-    worst = "none"
-    for sev_name in ("critical", "high", "medium", "low", "info"):
-        if counts[sev_name] > 0:
-            worst = sev_name
-            break
+    worst = next(
+        (s for s in ("critical", "high", "medium", "low", "info") if counts[s] > 0),
+        "none",
+    )
 
     return {
         "schema_version": "1.0",
@@ -266,7 +292,11 @@ def _normalize_sarif_report(raw: Mapping[str, Any]) -> dict[str, Any]:
         ),
         "trust_remote_code": {},
         "findings": findings_list,
-        "summary": {**counts, "worst": worst, "exit_code": 1 if counts["critical"] + counts["high"] > 0 else 0},
+        "summary": {
+            **counts,
+            "worst": worst,
+            "exit_code": 1 if counts["critical"] + counts["high"] > 0 else 0,
+        },
     }
 
 
@@ -274,13 +304,15 @@ def load_modelgate_report(report_path: Path | str) -> dict[str, Any]:
     """Load and validate a ModelGate JSON (schema_version 1.0) or SARIF 2.1.0 report."""
     raw, raw_sha = _read_bounded_json(report_path)
 
-    if "runs" in raw and "$schema" in raw or raw.get("version") == "2.1.0":
+    if ("runs" in raw and "$schema" in raw) or raw.get("version") == "2.1.0":
         normalized = _normalize_sarif_report(raw)
         normalized["_raw_sha256"] = raw_sha
         return normalized
 
     if str(raw.get("schema_version") or "") != "1.0":
-        raise ModelGateIngestError(f"Unsupported ModelGate schema_version: {raw.get('schema_version')!r}")
+        raise ModelGateIngestError(
+            f"Unsupported ModelGate schema_version: {raw.get('schema_version')!r}"
+        )
 
     tool = raw.get("tool")
     if not isinstance(tool, dict) or str(tool.get("name") or "").lower() != "modelgate":
@@ -356,9 +388,18 @@ def _input_consistency(
         if f["severity"] in counted:
             counted[f["severity"]] += 1
     for sev, n in counted.items():
-        if sev in summary and _is_count(summary[sev]) and summary[sev] != n:
+        if sev in summary and (not _is_count(summary[sev]) or summary[sev] != n):
             problems.append("summary_counts_mismatch")
             break
+    computed_worst = "none"
+    for sev_name in ("critical", "high", "medium", "low", "info"):
+        if counted[sev_name] > 0:
+            computed_worst = sev_name
+            break
+    if "worst" in summary:
+        raw_worst = summary["worst"]
+        if not isinstance(raw_worst, str) or raw_worst.strip().lower() != computed_worst:
+            problems.append("summary_worst_mismatch")
     return problems
 
 
@@ -553,7 +594,8 @@ def ingest_modelgate_snapshot(
     summary = raw["summary"]
     findings_raw = raw.get("findings") or []
 
-    # Real ModelGate JSON uses config_flag / auto_map_count / card_mentions; P14 synthetic used required / documented
+    # Real ModelGate JSON uses config_flag/auto_map_count/card_mentions;
+    # P14 synthetic used required/documented.
     trust_required = bool(
         trust.get("required")
         or trust.get("config_flag")
@@ -586,7 +628,9 @@ def ingest_modelgate_snapshot(
                 "line": line_no,
                 "message": str(item.get("message") or item.get("title") or ""),
                 "mapped_controls": list(MODELGATE_MAPPED_CONTROLS),
-                "review_status": "needs_manual_review" if SEVERITY_RANK.get(sev, 0) >= 3 else "informational",
+                "review_status": "needs_manual_review"
+                if SEVERITY_RANK.get(sev, 0) >= 3
+                else "informational",
             }
         )
     normalized_findings.sort(key=lambda x: (-SEVERITY_RANK.get(x["severity"], 0), x["identity"]))
@@ -597,11 +641,18 @@ def ingest_modelgate_snapshot(
     if sbom_path is not None:
         inv = build_sbom_inventory(sbom_path)
         sbom_rep = build_sbom_findings_report(sbom_path)
-        sbom_findings = list(sbom_rep.get("findings") or [])
+        raw_sbom_findings = sbom_rep.get("findings")
+        sbom_findings: list[dict[str, Any]] = (
+            [f for f in raw_sbom_findings if isinstance(f, dict)]
+            if isinstance(raw_sbom_findings, list)
+            else []
+        )
+        raw_comp_count = inv.get("component_count")
+        component_count = raw_comp_count if _is_count(raw_comp_count) else 0
         sbom_summary = {
             "inventory_id": str(inv.get("inventory_id") or ""),
             "sbom_sha256": str(inv.get("sbom_sha256") or ""),
-            "component_count": int(inv.get("component_count") or 0),
+            "component_count": component_count,
             "metadata_gap_count": len(sbom_findings),
             "metadata_gap_types": sorted({str(f["finding_type"]) for f in sbom_findings}),
         }
@@ -654,13 +705,13 @@ def ingest_modelgate_snapshot(
             repo, repo_id, analysis, summary, normalized_findings
         ),
         "severity_summary": {
-            "critical": int(summary.get("critical", 0)),
-            "high": int(summary.get("high", 0)),
-            "medium": int(summary.get("medium", 0)),
-            "low": int(summary.get("low", 0)),
-            "info": int(summary.get("info", 0)),
+            "critical": summary["critical"] if _is_count(summary.get("critical")) else 0,
+            "high": summary["high"] if _is_count(summary.get("high")) else 0,
+            "medium": summary["medium"] if _is_count(summary.get("medium")) else 0,
+            "low": summary["low"] if _is_count(summary.get("low")) else 0,
+            "info": summary["info"] if _is_count(summary.get("info")) else 0,
             "worst": worst,
-            "exit_code": int(summary.get("exit_code", 0)),
+            "exit_code": summary["exit_code"] if _is_count(summary.get("exit_code")) else 0,
         },
         "findings": normalized_findings,
         "sbom": sbom_summary,
@@ -744,6 +795,110 @@ def _absence_basis(
     return None, ",".join(curr_cov.get("unverified_reasons") or ["coverage_unknown"])
 
 
+def _collect_delta_warnings(
+    baseline: Mapping[str, Any],
+    current: Mapping[str, Any],
+    *,
+    identity_known: bool,
+    scanner_changed: bool,
+    rule_changes: Mapping[str, str],
+    findings_changed: bool,
+    coverage_changed: bool,
+    curr_cov: Mapping[str, Any],
+    curr_scan_complete: bool,
+) -> list[str]:
+    warnings: list[str] = []
+    base_repo_id = str(baseline["model_repo"]["id"])
+    curr_repo_id = str(current["model_repo"]["id"])
+    base_prov = baseline.get("provenance") or {}
+    curr_prov = current.get("provenance") or {}
+    if not identity_known:
+        warnings.append("missing_repo_identity")
+    if base_repo_id != curr_repo_id:
+        warnings.append(f"model_repo_mismatch:{base_repo_id}->{curr_repo_id}")
+    if rule_changes:
+        warnings.append(
+            "rule_definitions_changed:"
+            + ",".join(f"{k}={v}" for k, v in sorted(rule_changes.items()))
+        )
+    if (
+        baseline["model_repo"]["revision"] == current["model_repo"]["revision"]
+        and baseline.get("source_report_sha256")
+        and baseline.get("source_report_sha256") != current.get("source_report_sha256")
+        and not scanner_changed
+    ):
+        warnings.append("same_revision_different_report")
+        if base_prov and curr_prov:
+            warnings.append(
+                "same_revision_different_analysis"
+                if findings_changed or coverage_changed
+                else "rescan_without_semantic_change"
+            )
+    if scanner_changed:
+        base_ver = baseline["source_tool"]["version"]
+        curr_ver = current["source_tool"]["version"]
+        warnings.append(f"scanner_version_changed:{base_ver}->{curr_ver}")
+    if (
+        baseline["model_repo"]["revision"] == "unknown"
+        or current["model_repo"]["revision"] == "unknown"
+    ):
+        warnings.append("missing_revision_metadata")
+    if baseline.get("duplicate_finding_identities") or current.get("duplicate_finding_identities"):
+        warnings.append("duplicate_finding_identities_present")
+    for side, snap in (("baseline", baseline), ("current", current)):
+        for problem in snap.get("input_consistency_warnings") or []:
+            warnings.append(f"{side}_input_inconsistent:{problem}")
+    base_time = _parse_scan_time(base_prov.get("scan_time"))
+    curr_time = _parse_scan_time(curr_prov.get("scan_time"))
+    if base_time is not None and curr_time is not None and curr_time < base_time:
+        warnings.append("current_scan_older_than_baseline")
+    warnings.extend(_collect_coverage_warnings(curr_cov, curr_scan_complete))
+    return warnings
+
+
+def _collect_coverage_warnings(curr_cov: Mapping[str, Any], curr_scan_complete: bool) -> list[str]:
+    out: list[str] = []
+    if coverage_state(curr_cov) != "valid":
+        out.append(f"current_scan_coverage_{coverage_state(curr_cov)}")
+    if not curr_scan_complete:
+        out.append(
+            "current_scan_coverage_incomplete:"
+            + ",".join(curr_cov.get("unverified_reasons") or ["unknown"])
+        )
+    return out
+
+
+def _match_renamed_findings(
+    only_base: Mapping[str, dict[str, Any]],
+    only_curr: Mapping[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], set[str], set[str]]:
+    """Detect rule renames (same file + line + severity, different rule_id)."""
+    renamed: list[dict[str, Any]] = []
+    matched_base_keys: set[str] = set()
+    matched_curr_keys: set[str] = set()
+    curr_by_loc: dict[tuple[str, int, str], list[str]] = {}
+    for ck, cf in only_curr.items():
+        if cf.get("file"):
+            curr_by_loc.setdefault(_location_key(cf), []).append(ck)
+    for bk, bf in only_base.items():
+        lk = _location_key(bf)
+        cands = [ck for ck in curr_by_loc.get(lk, []) if ck not in matched_curr_keys]
+        if cands:
+            ck = cands[0]
+            cf = only_curr[ck]
+            matched_base_keys.add(bk)
+            matched_curr_keys.add(ck)
+            renamed.append(
+                {
+                    **cf,
+                    "previous_rule_id": bf["rule_id"],
+                    "delta_state": "renamed",
+                    "sarif_baseline_state": "updated",
+                }
+            )
+    return renamed, matched_base_keys, matched_curr_keys
+
+
 def diff_modelgate_snapshots(
     baseline: Mapping[str, Any],
     current: Mapping[str, Any],
@@ -775,56 +930,17 @@ def diff_modelgate_snapshots(
         )
     if base_repo_id != curr_repo_id and not allow_repo_mismatch:
         raise ModelGateIngestError(
-            f"Model repository identity mismatch: baseline={base_repo_id!r} != current={curr_repo_id!r} "
-            "(pass allow_repo_mismatch=True to override)"
+            f"Model repository identity mismatch: baseline={base_repo_id!r} != "
+            f"current={curr_repo_id!r} (pass allow_repo_mismatch=True to override)"
         )
 
-    warnings: list[str] = []
-    if not identity_known:
-        warnings.append("missing_repo_identity")
-    if base_repo_id != curr_repo_id:
-        warnings.append(f"model_repo_mismatch:{base_repo_id}->{curr_repo_id}")
     scanner_changed = baseline["source_tool"]["version"] != current["source_tool"]["version"]
     rules_known = baseline_rules is not None and current_rules is not None
     rule_changes = _rule_changes(baseline_rules, current_rules)
-    if rule_changes:
-        warnings.append(
-            "rule_definitions_changed:"
-            + ",".join(f"{k}={v}" for k, v in sorted(rule_changes.items()))
-        )
     base_prov = baseline.get("provenance") or {}
     curr_prov = current.get("provenance") or {}
     findings_changed = base_prov.get("findings_digest") != curr_prov.get("findings_digest")
     coverage_changed = base_prov.get("coverage_digest") != curr_prov.get("coverage_digest")
-    if (
-        baseline["model_repo"]["revision"] == current["model_repo"]["revision"]
-        and baseline.get("source_report_sha256")
-        and baseline.get("source_report_sha256") != current.get("source_report_sha256")
-        and not scanner_changed
-    ):
-        warnings.append("same_revision_different_report")
-        if base_prov and curr_prov:
-            warnings.append(
-                "same_revision_different_analysis"
-                if findings_changed or coverage_changed
-                else "rescan_without_semantic_change"
-            )
-    if scanner_changed:
-        warnings.append(
-            f"scanner_version_changed:{baseline['source_tool']['version']}->{current['source_tool']['version']}"
-        )
-    if baseline["model_repo"]["revision"] == "unknown" or current["model_repo"]["revision"] == "unknown":
-        warnings.append("missing_revision_metadata")
-    if baseline.get("duplicate_finding_identities") or current.get("duplicate_finding_identities"):
-        warnings.append("duplicate_finding_identities_present")
-    for side, snap in (("baseline", baseline), ("current", current)):
-        for problem in snap.get("input_consistency_warnings") or []:
-            warnings.append(f"{side}_input_inconsistent:{problem}")
-    base_time = _parse_scan_time(base_prov.get("scan_time"))
-    curr_time = _parse_scan_time(curr_prov.get("scan_time"))
-    if base_time is not None and curr_time is not None and curr_time < base_time:
-        warnings.append("current_scan_older_than_baseline")
-
     curr_cov = current.get("scan_coverage") or {
         "present": False,
         "state": "absent",
@@ -832,10 +948,17 @@ def diff_modelgate_snapshots(
         "unverified_reasons": ["scan_coverage_absent"],
     }
     curr_scan_complete = curr_cov.get("complete") is True and coverage_state(curr_cov) == "valid"
-    if coverage_state(curr_cov) != "valid":
-        warnings.append(f"current_scan_coverage_{coverage_state(curr_cov)}")
-    if not curr_scan_complete:
-        warnings.append("current_scan_coverage_incomplete:" + ",".join(curr_cov.get("unverified_reasons") or ["unknown"]))
+    warnings = _collect_delta_warnings(
+        baseline,
+        current,
+        identity_known=identity_known,
+        scanner_changed=scanner_changed,
+        rule_changes=rule_changes,
+        findings_changed=findings_changed,
+        coverage_changed=coverage_changed,
+        curr_cov=curr_cov,
+        curr_scan_complete=curr_scan_complete,
+    )
 
     base_map = {f.get("identity", f["fingerprint"]): f for f in baseline.get("findings", [])}
     curr_map = {f.get("identity", f["fingerprint"]): f for f in current.get("findings", [])}
@@ -849,39 +972,31 @@ def diff_modelgate_snapshots(
         br = SEVERITY_RANK.get(bf["severity"], 0)
         cr = SEVERITY_RANK.get(cf["severity"], 0)
         if cr > br:
-            escalated.append({**cf, "baseline_severity": bf["severity"], "delta_state": "escalated", "sarif_baseline_state": "updated"})
-        elif cr < br:
-            downgraded.append({**cf, "baseline_severity": bf["severity"], "delta_state": "downgraded", "sarif_baseline_state": "updated"})
-        else:
-            unchanged.append({**cf, "delta_state": "unchanged", "sarif_baseline_state": "unchanged"})
-
-    only_base = {k: base_map[k] for k in sorted(set(base_map) - set(curr_map))}
-    only_curr = {k: curr_map[k] for k in sorted(set(curr_map) - set(base_map))}
-
-    # Detect rule renames (same file + line + severity, different rule_id)
-    renamed: list[dict[str, Any]] = []
-    matched_base_keys: set[str] = set()
-    matched_curr_keys: set[str] = set()
-    curr_by_loc: dict[tuple[str, int, str], list[str]] = {}
-    for ck, cf in only_curr.items():
-        if cf.get("file"):
-            curr_by_loc.setdefault(_location_key(cf), []).append(ck)
-    for bk, bf in only_base.items():
-        lk = _location_key(bf)
-        cands = [ck for ck in curr_by_loc.get(lk, []) if ck not in matched_curr_keys]
-        if cands:
-            ck = cands[0]
-            cf = only_curr[ck]
-            matched_base_keys.add(bk)
-            matched_curr_keys.add(ck)
-            renamed.append(
+            escalated.append(
                 {
                     **cf,
-                    "previous_rule_id": bf["rule_id"],
-                    "delta_state": "renamed",
+                    "baseline_severity": bf["severity"],
+                    "delta_state": "escalated",
                     "sarif_baseline_state": "updated",
                 }
             )
+        elif cr < br:
+            downgraded.append(
+                {
+                    **cf,
+                    "baseline_severity": bf["severity"],
+                    "delta_state": "downgraded",
+                    "sarif_baseline_state": "updated",
+                }
+            )
+        else:
+            unchanged.append(
+                {**cf, "delta_state": "unchanged", "sarif_baseline_state": "unchanged"}
+            )
+
+    only_base = {k: base_map[k] for k in sorted(set(base_map) - set(curr_map))}
+    only_curr = {k: curr_map[k] for k in sorted(set(curr_map) - set(base_map))}
+    renamed, matched_base_keys, matched_curr_keys = _match_renamed_findings(only_base, only_curr)
 
     new_findings = [
         {**only_curr[k], "delta_state": "new", "sarif_baseline_state": "new"}
@@ -933,10 +1048,16 @@ def diff_modelgate_snapshots(
     sbom_delta: dict[str, Any] | None = None
     if baseline.get("sbom") is not None and current.get("sbom") is not None:
         sbom_delta = {
-            "component_count_delta": current["sbom"]["component_count"] - baseline["sbom"]["component_count"],
-            "metadata_gap_delta": current["sbom"]["metadata_gap_count"] - baseline["sbom"]["metadata_gap_count"],
+            "component_count_delta": current["sbom"]["component_count"]
+            - baseline["sbom"]["component_count"],
+            "metadata_gap_delta": current["sbom"]["metadata_gap_count"]
+            - baseline["sbom"]["metadata_gap_count"],
         }
 
+    has_input_inconsistency = any(
+        w.startswith(("baseline_input_inconsistent:", "current_input_inconsistent:"))
+        for w in warnings
+    )
     needs_review = bool(
         new_findings
         or escalated
@@ -945,6 +1066,8 @@ def diff_modelgate_snapshots(
         or trust_regression
         or (not curr_scan_complete)
         or (not identity_known)
+        or has_input_inconsistency
+        or "current_scan_older_than_baseline" in warnings
         or "missing_revision_metadata" in warnings
         or "same_revision_different_analysis" in warnings
     )
@@ -996,8 +1119,8 @@ def diff_modelgate_snapshots(
     }
     _assert_no_forbidden_markers(delta)
     delta["canonical_sha256"] = _canonical_sha256(delta)
-    delta["audit_generated_at"] = (generated_at or datetime.now(UTC)).astimezone(UTC).strftime(
-        "%Y-%m-%dT%H:%M:%SZ"
+    delta["audit_generated_at"] = (
+        (generated_at or datetime.now(UTC)).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     )
     return delta
 
@@ -1057,102 +1180,129 @@ def migrate_legacy_delta(delta: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def classify_modelgate_diff_exit_code(delta: Mapping[str, Any]) -> int:
-    """Return a CI-ready exit code for a computed ModelGate delta audit.
+_INPUT_INCONSISTENT_PREFIXES: Final[tuple[str, ...]] = (
+    "baseline_input_inconsistent:",
+    "current_input_inconsistent:",
+)
 
-    Precedence (non-colliding with AethelGard global exit codes 0..11):
-      - 12 (EXIT_MODELGATE_REVIEW_REQUIRED): concrete findings/regressions requiring review
-        (new findings, escalated findings, severity regression, trust_remote_code regression,
-        or same_revision_different_analysis).
-      - 13 (EXIT_MODELGATE_INCOMPLETE): analysis is incomplete or unverifiable (incomplete/absent/
-        invalid current coverage, unverifiable findings, or missing repo/revision identity).
-      - 0: clean/successful analysis (complete valid coverage, no review triggers).
-    """
-    warnings = set(delta.get("warnings") or [])
+
+def _classify_delta_states(delta: Mapping[str, Any]) -> tuple[bool, bool, bool]:
+    """Return (has_invalid_input, has_review_findings, has_incomplete_or_unverifiable)."""
+    warnings = [str(w) for w in (delta.get("warnings") or [])]
+    warning_set = set(warnings)
+    has_invalid_input = any(w.startswith(_INPUT_INCONSISTENT_PREFIXES) for w in warnings)
     has_review_findings = bool(
         delta.get("new_findings")
         or delta.get("escalated_findings")
         or delta.get("severity_regression")
         or delta.get("trust_remote_code_regression")
-        or "same_revision_different_analysis" in warnings
+        or "same_revision_different_analysis" in warning_set
     )
-    if has_review_findings:
-        return EXIT_MODELGATE_REVIEW_REQUIRED
-
     curr_cov = delta.get("current_scan_coverage") or {}
     curr_complete = curr_cov.get("complete") is True and coverage_state(curr_cov) == "valid"
     has_incomplete = bool(
         delta.get("unverifiable_findings")
         or (not curr_complete)
-        or "missing_repo_identity" in warnings
-        or "missing_revision_metadata" in warnings
-        or delta.get("review_required")
+        or "missing_repo_identity" in warning_set
+        or "missing_revision_metadata" in warning_set
+        or "current_scan_older_than_baseline" in warning_set
+        or (delta.get("review_required") and not has_invalid_input and not has_review_findings)
     )
+    return has_invalid_input, has_review_findings, has_incomplete
+
+
+def _active_gate_labels(
+    has_invalid_input: bool, has_review_findings: bool, has_incomplete: bool
+) -> list[str]:
+    labels: list[str] = []
+    if has_invalid_input:
+        labels.append("invalid_input_contradiction")
+    if has_review_findings:
+        labels.append("review_required_findings")
+    if has_incomplete:
+        labels.append("incomplete_or_unverifiable_coverage")
+    return labels
+
+
+def classify_modelgate_diff_exit_code(delta: Mapping[str, Any]) -> int:
+    """Return a CI-ready exit code for a computed ModelGate delta audit.
+
+    Precedence (non-colliding with AethelGard global exit codes 0..11):
+      - 5 (EXIT_C_SCRM_ERROR): internally contradictory / invalid input report metadata
+        (e.g., repo_url_id_mismatch, summary_counts_mismatch, summary_worst_mismatch,
+        scan_time_invalid).
+      - 12 (EXIT_MODELGATE_REVIEW_REQUIRED): concrete findings/regressions requiring review
+        (new findings, escalated findings, severity regression, trust_remote_code regression,
+        or same_revision_different_analysis).
+      - 13 (EXIT_MODELGATE_INCOMPLETE): analysis is incomplete or unverifiable (incomplete/absent/
+        invalid current coverage, unverifiable findings, missing repo/revision identity, or
+        stale current scan older than baseline).
+      - 0: clean/successful analysis (complete valid coverage, no review triggers).
+    """
+    has_invalid_input, has_review_findings, has_incomplete = _classify_delta_states(delta)
+    if has_invalid_input:
+        return EXIT_C_SCRM_ERROR
+    if has_review_findings:
+        return EXIT_MODELGATE_REVIEW_REQUIRED
     if has_incomplete:
         return EXIT_MODELGATE_INCOMPLETE
-
     return 0
 
 
-def render_delta_markdown(delta: Mapping[str, Any]) -> str:
-    """Render a concise human-review Markdown report for an AI supply-chain delta audit."""
-    lines = [
-        f"# AI Supply-Chain Delta Audit — `{delta['model_repo_id']}`",
-        "",
-        f"> {delta['disclaimer']}",
-        "",
-        f"- **Baseline Revision:** `{delta['baseline_revision']}` (worst: `{delta['baseline_worst']}`, tool: `{delta.get('baseline_tool_version', 'unknown')}`)",
-        f"- **Current Revision:** `{delta['current_revision']}` (worst: `{delta['current_worst']}`, tool: `{delta.get('current_tool_version', 'unknown')}`)",
-        "- **Current Scan Coverage Complete:** "
-        f"`{(delta.get('current_scan_coverage') or {}).get('complete', False)}`"
-        f" (coverage metadata: `{coverage_state(delta.get('current_scan_coverage'))}`)",
-        f"- **Severity Regression:** `{delta['severity_regression']}`",
-        f"- **trust_remote_code Regression:** `{delta['trust_remote_code_regression']}`",
-        f"- **Manual Review Required:** `{delta['review_required']}`",
-        f"- **Internal Control Mappings:** {', '.join(delta['mapped_controls'])} (project-internal IDs; not a compliance certification)",
-        f"- **Canonical SHA-256:** `{delta['canonical_sha256']}` (audit generated at "
-        f"`{delta.get('audit_generated_at', 'unknown')}`, not part of the hash)",
-    ]
-    if delta.get("warnings"):
-        lines.append(f"- **Diagnostics / Warnings:** {', '.join(delta['warnings'])}")
-    lines.extend(["", f"## New Findings ({len(delta['new_findings'])})"])
+def _render_delta_finding_sections(delta: Mapping[str, Any]) -> list[str]:
+    lines: list[str] = ["", f"## New Findings ({len(delta['new_findings'])})"]
     if not delta["new_findings"]:
         lines.append("- None.")
     else:
         for f in delta["new_findings"]:
-            lines.append(f"- **[{f['severity'].upper()}] `{f['rule_id']}`** at `{f['file']}:{f['line']}` — {f['message']}")
+            lines.append(
+                f"- **[{f['severity'].upper()}] `{f['rule_id']}`** "
+                f"at `{f['file']}:{f['line']}` — {f['message']}"
+            )
 
-    if delta.get("escalated_findings"):
-        lines.extend(["", f"## Escalated Findings ({len(delta['escalated_findings'])})"])
-        for f in delta["escalated_findings"]:
-            lines.append(f"- **`{f['rule_id']}`** at `{f['file']}:{f['line']}`: `{f['baseline_severity']}` -> `{f['severity']}`")
-
-    if delta.get("downgraded_findings"):
-        lines.extend(["", f"## Downgraded Findings ({len(delta['downgraded_findings'])})"])
-        for f in delta["downgraded_findings"]:
-            lines.append(f"- **`{f['rule_id']}`** at `{f['file']}:{f['line']}`: `{f['baseline_severity']}` -> `{f['severity']}`")
+    for key, title in (
+        ("escalated_findings", "Escalated Findings"),
+        ("downgraded_findings", "Downgraded Findings"),
+    ):
+        items = delta.get(key) or []
+        if items:
+            lines.extend(["", f"## {title} ({len(items)})"])
+            for f in items:
+                lines.append(
+                    f"- **`{f['rule_id']}`** at `{f['file']}:{f['line']}`: "
+                    f"`{f['baseline_severity']}` -> `{f['severity']}`"
+                )
 
     if delta.get("renamed_findings"):
         lines.extend(["", f"## Renamed Findings ({len(delta['renamed_findings'])})"])
         for f in delta["renamed_findings"]:
             msg = f" — {f['message']}" if f.get("message") else ""
             lines.append(
-                f"- **`{f['previous_rule_id']}` -> `{f['rule_id']}`** (`{f['severity']}`) at `{f['file']}:{f['line']}`{msg}"
+                f"- **`{f['previous_rule_id']}` -> `{f['rule_id']}`** "
+                f"(`{f['severity']}`) at `{f['file']}:{f['line']}`{msg}"
             )
 
     if delta.get("unverifiable_findings"):
-        lines.extend(["", f"## Unverifiable Due to Incomplete Coverage ({len(delta['unverifiable_findings'])})"])
+        unverif_count = len(delta["unverifiable_findings"])
+        lines.extend(["", f"## Unverifiable Due to Incomplete Coverage ({unverif_count})"])
         for f in delta["unverifiable_findings"]:
-            lines.append(f"- **`{f['rule_id']}`** at `{f['file']}:{f['line']}` (NOT marked resolved; reasons: {', '.join(f.get('unverifiable_reasons') or [])})")
+            reasons = ", ".join(f.get("unverifiable_reasons") or [])
+            lines.append(
+                f"- **`{f['rule_id']}`** at `{f['file']}:{f['line']}` "
+                f"(NOT marked resolved; reasons: {reasons})"
+            )
 
-    lines.extend(
-        [
-            "",
-            f"## Absent in Current Scan ({len(delta['absent_findings'])})",
-            "_Absence is not independent proof of remediation; each entry states why "
-            "the scanner no longer reports it._",
-        ]
-    )
+    lines.extend(_render_absent_and_unchanged_sections(delta))
+    return lines
+
+
+def _render_absent_and_unchanged_sections(delta: Mapping[str, Any]) -> list[str]:
+    lines: list[str] = [
+        "",
+        f"## Absent in Current Scan ({len(delta['absent_findings'])})",
+        "_Absence is not independent proof of remediation; each entry states why "
+        "the scanner no longer reports it._",
+    ]
     if not delta["absent_findings"]:
         lines.append("- None.")
     else:
@@ -1168,12 +1318,48 @@ def render_delta_markdown(delta: Mapping[str, Any]) -> str:
         for f in unchanged_list:
             msg = f" — {f['message']}" if f.get("message") else ""
             lines.append(
-                f"- **[{f['severity'].upper()}] `{f['rule_id']}`** at `{f['file']}:{f['line']}`{msg}"
+                f"- **[{f['severity'].upper()}] `{f['rule_id']}`** "
+                f"at `{f['file']}:{f['line']}`{msg}"
             )
     elif unchanged_count > 0:
         lines.append(f"- {unchanged_count} finding(s) unchanged from baseline.")
     else:
         lines.append("- None.")
+    return lines
+
+
+def render_delta_markdown(delta: Mapping[str, Any]) -> str:
+    """Render a concise human-review Markdown report for an AI supply-chain delta audit."""
+    has_invalid_input, has_review_findings, has_incomplete = _classify_delta_states(delta)
+    gate_labels = _active_gate_labels(has_invalid_input, has_review_findings, has_incomplete)
+    base_tool = delta.get("baseline_tool_version", "unknown")
+    curr_tool = delta.get("current_tool_version", "unknown")
+    controls = ", ".join(delta["mapped_controls"])
+    lines = [
+        f"# AI Supply-Chain Delta Audit — `{delta['model_repo_id']}`",
+        "",
+        f"> {delta['disclaimer']}",
+        "",
+        f"- **Baseline Revision:** `{delta['baseline_revision']}` "
+        f"(worst: `{delta['baseline_worst']}`, tool: `{base_tool}`)",
+        f"- **Current Revision:** `{delta['current_revision']}` "
+        f"(worst: `{delta['current_worst']}`, tool: `{curr_tool}`)",
+        "- **Current Scan Coverage Complete:** "
+        f"`{(delta.get('current_scan_coverage') or {}).get('complete', False)}`"
+        f" (coverage metadata: `{coverage_state(delta.get('current_scan_coverage'))}`)",
+        f"- **Severity Regression:** `{delta['severity_regression']}`",
+        f"- **trust_remote_code Regression:** `{delta['trust_remote_code_regression']}`",
+        f"- **Manual Review Required:** `{delta['review_required']}`",
+        "- **Active Gate States:** "
+        + (", ".join(f"`{label}`" for label in gate_labels) if gate_labels else "`clean`"),
+        f"- **Internal Control Mappings:** {controls} "
+        "(project-internal IDs; not a compliance certification)",
+        f"- **Canonical SHA-256:** `{delta['canonical_sha256']}` (audit generated at "
+        f"`{delta.get('audit_generated_at', 'unknown')}`, not part of the hash)",
+    ]
+    if delta.get("warnings"):
+        lines.append(f"- **Diagnostics / Warnings:** {', '.join(delta['warnings'])}")
+    lines.extend(_render_delta_finding_sections(delta))
     cov = delta.get("current_scan_coverage") or {}
     lines.extend(_render_not_verifiable(delta, cov))
     lines.extend(_render_provenance(delta))
@@ -1196,41 +1382,57 @@ def render_delta_management_summary(
     cov_state = coverage_state(cov)
     counts = cov.get("status_counts") or {}
     not_inspected = sorted(p for p, s in (cov.get("artifact_status") or {}).items() if s != "full")
+    has_invalid_input, has_review_findings, has_incomplete = _classify_delta_states(delta)
+    gate_labels = _active_gate_labels(has_invalid_input, has_review_findings, has_incomplete)
     exit_code = classify_modelgate_diff_exit_code(delta)
 
-    if exit_code == EXIT_MODELGATE_REVIEW_REQUIRED:
-        decision = "**Manual review required before this update is used** (new/escalated findings or regressions detected)."
-    elif exit_code == EXIT_MODELGATE_INCOMPLETE:
-        decision = "**Manual review required before this update is used** (scan coverage or verification is incomplete)."
+    reasons: list[str] = []
+    if has_invalid_input:
+        reasons.append("contradictory or invalid input report metadata detected")
+    if has_review_findings:
+        reasons.append("new/escalated findings or regressions detected")
+    if has_incomplete:
+        reasons.append("scan coverage or verification is incomplete")
+    if reasons:
+        decision = (
+            "**Manual review required before this update is used** ("
+            + "; and ".join(reasons)
+            + ")."
+        )
     else:
-        decision = "No new or escalated findings; review the coverage limits below before relying on it."
+        decision = (
+            "No new or escalated findings; review the coverage limits below before relying on it."
+        )
 
     new_findings = list(delta.get("new_findings") or [])
     absent_findings = list(delta.get("absent_findings") or [])
     sem = delta.get("semantic_change") or {}
-    unchanged_count = int(delta.get("unchanged_finding_count", len(delta.get("unchanged_findings") or [])))
+    unchanged_count = int(
+        delta.get("unchanged_finding_count", len(delta.get("unchanged_findings") or []))
+    )
 
     lines = [
         f"# Management summary — model update `{delta['model_repo_id']}`",
         "",
         f"Baseline revision `{str(delta['baseline_revision'])[:12]}` -> "
         f"current revision `{str(delta['current_revision'])[:12]}` "
-        f"(tool `{delta.get('baseline_tool_version', 'unknown')}` -> `{delta.get('current_tool_version', 'unknown')}`).",
+        f"(tool `{delta.get('baseline_tool_version', 'unknown')}` -> "
+        f"`{delta.get('current_tool_version', 'unknown')}`).",
         "",
         "## Decision needed",
         "",
         decision,
         "",
         f"- CI exit status: `{exit_code}`",
+        "- Active gate states: "
+        + (", ".join(f"`{label}`" for label in gate_labels) if gate_labels else "`clean`"),
         "",
         "## What changed",
         "",
         f"- New findings: **{len(new_findings)}**"
         + (
             " ("
-            + ", ".join(
-                f"{f['rule_id']} {f['severity']} in {f['file']}" for f in new_findings
-            )
+            + ", ".join(f"{f['rule_id']} {f['severity']} in {f['file']}" for f in new_findings)
             + ")"
             if new_findings
             else ""
@@ -1241,9 +1443,7 @@ def render_delta_management_summary(
         f"unchanged: {unchanged_count}",
         f"- No longer reported: {len(absent_findings)}"
         + (
-            " ("
-            + ", ".join(f"{f['rule_id']}: {f['absence_basis']}" for f in absent_findings)
-            + ")"
+            " (" + ", ".join(f"{f['rule_id']}: {f['absence_basis']}" for f in absent_findings) + ")"
             if absent_findings
             else ""
         )
@@ -1263,7 +1463,11 @@ def render_delta_management_summary(
             "## How much was inspected",
             "",
             f"- Coverage metadata: `{cov_state}` (complete: `{cov.get('complete', False)}`)",
-            "- Files: " + (", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "per-artifact counts unavailable"),
+            "- Files: "
+            + (
+                ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
+                or "per-artifact counts unavailable"
+            ),
             "- Not fully inspected: " + (", ".join(f"`{p}`" for p in not_inspected) or "none"),
             "- Serialized model files are listed as *unsupported*: ModelGate does not open them.",
         ]
