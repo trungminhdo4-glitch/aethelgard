@@ -1211,6 +1211,10 @@ def _classify_delta_states(delta: Mapping[str, Any]) -> tuple[bool, bool, bool]:
         or "current_scan_older_than_baseline" in warning_set
         or (delta.get("review_required") and not has_invalid_input and not has_review_findings)
     )
+    # Opt-in strict coverage (only present with --strict-coverage / --require-coverage).
+    strict = delta.get("strict_coverage")
+    if isinstance(strict, Mapping) and strict.get("satisfied") is not True:
+        has_incomplete = True
     return has_invalid_input, has_review_findings, has_incomplete
 
 
@@ -1227,6 +1231,33 @@ def _active_gate_labels(
     return labels
 
 
+NO_GATE_LABEL: Final[str] = "`none` (no gate triggered; not a safety guarantee)"
+
+
+def _render_strict_coverage(delta: Mapping[str, Any]) -> list[str]:
+    strict = delta.get("strict_coverage")
+    if not isinstance(strict, Mapping):
+        return []
+    lines = [
+        "",
+        "## Strict Coverage (opt-in)",
+        f"- **State:** `{strict.get('state')}` (satisfied: `{strict.get('satisfied')}`, "
+        f"required families: {strict.get('required_source')})",
+        f"- {strict.get('note')}",
+    ]
+    fams = strict.get("families") or {}
+    for name in sorted(fams):
+        fam = fams[name]
+        mark = "required" if fam.get("required") else "informational"
+        lines.append(
+            f"- `{name}` ({mark}): status `{fam.get('status')}`, in scope "
+            f"`{fam.get('in_scope')}` -> `{fam.get('state')}`"
+        )
+    for reason in strict.get("reasons") or []:
+        lines.append(f"- reason: `{reason}`")
+    return lines
+
+
 def classify_modelgate_diff_exit_code(delta: Mapping[str, Any]) -> int:
     """Return a CI-ready exit code for a computed ModelGate delta audit.
 
@@ -1238,9 +1269,11 @@ def classify_modelgate_diff_exit_code(delta: Mapping[str, Any]) -> int:
         (new findings, escalated findings, severity regression, trust_remote_code regression,
         or same_revision_different_analysis).
       - 13 (EXIT_MODELGATE_INCOMPLETE): analysis is incomplete or unverifiable (incomplete/absent/
-        invalid current coverage, unverifiable findings, missing repo/revision identity, or
-        stale current scan older than baseline).
-      - 0: clean/successful analysis (complete valid coverage, no review triggers).
+        invalid current coverage, unverifiable findings, missing repo/revision identity,
+        stale current scan older than baseline, or - only in opt-in strict mode - required
+        per-rule coverage evidence missing).
+      - 0: no gate triggered. This is not a safety guarantee: unsupported or header-only
+        files may still be uninspected unless strict mode was requested.
     """
     has_invalid_input, has_review_findings, has_incomplete = _classify_delta_states(delta)
     if has_invalid_input:
@@ -1354,7 +1387,7 @@ def render_delta_markdown(delta: Mapping[str, Any]) -> str:
         f"- **trust_remote_code Regression:** `{delta['trust_remote_code_regression']}`",
         f"- **Manual Review Required:** `{delta['review_required']}`",
         "- **Active Gate States:** "
-        + (", ".join(f"`{label}`" for label in gate_labels) if gate_labels else "`clean`"),
+        + (", ".join(f"`{label}`" for label in gate_labels) if gate_labels else NO_GATE_LABEL),
         f"- **Internal Control Mappings:** {controls} "
         "(project-internal IDs; not a compliance certification)",
         f"- **Canonical SHA-256:** `{delta['canonical_sha256']}` (audit generated at "
@@ -1366,6 +1399,7 @@ def render_delta_markdown(delta: Mapping[str, Any]) -> str:
     cov = delta.get("current_scan_coverage") or {}
     lines.extend(_render_not_verifiable(delta, cov))
     lines.extend(_render_provenance(delta))
+    lines.extend(_render_strict_coverage(delta))
     if cov.get("status_counts"):
         counts = ", ".join(f"{k}={v}" for k, v in sorted(cov["status_counts"].items()))
         lines.extend(["", "## Current Scan Coverage (per artifact)", f"- {counts}"])
@@ -1404,7 +1438,8 @@ def render_delta_management_summary(
         )
     else:
         decision = (
-            "No new or escalated findings; review the coverage limits below before relying on it."
+            "No new or escalated findings; review the coverage limits below before relying on it. "
+            "Exit 0 is not a safety guarantee."
         )
 
     new_findings = list(delta.get("new_findings") or [])
@@ -1427,8 +1462,16 @@ def render_delta_management_summary(
         decision,
         "",
         f"- CI exit status: `{exit_code}`",
+        *(
+            [
+                f"- Strict coverage: `{delta['strict_coverage'].get('state')}` "
+                f"(satisfied: `{delta['strict_coverage'].get('satisfied')}`)"
+            ]
+            if isinstance(delta.get("strict_coverage"), Mapping)
+            else []
+        ),
         "- Active gate states: "
-        + (", ".join(f"`{label}`" for label in gate_labels) if gate_labels else "`clean`"),
+        + (", ".join(f"`{label}`" for label in gate_labels) if gate_labels else NO_GATE_LABEL),
         "",
         "## What changed",
         "",

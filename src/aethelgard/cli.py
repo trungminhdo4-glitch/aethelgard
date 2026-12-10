@@ -78,13 +78,16 @@ from aethelgard.ml_baselines.weak_labels import write_weak_labels_jsonl
 from aethelgard.modelgate_ingest import (
     ModelGateIngestError,
     classify_modelgate_diff_exit_code,
+    delta_canonical_sha256,
     diff_modelgate_snapshots,
     ingest_modelgate_snapshot,
+    load_modelgate_report,
     load_rule_catalog,
     render_delta_management_summary,
     render_delta_markdown,
     render_delta_sarif,
 )
+from aethelgard.modelgate_strict import evaluate_strict_coverage
 from aethelgard.pii_classification import (
     PiiClassificationError,
     guard_shareable_text,
@@ -778,6 +781,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional output file (defaults to stdout).",
     )
     mg_diff_parser.add_argument(
+        "--strict-coverage",
+        action="store_true",
+        help=(
+            "Opt-in: exit 13 when the current report lacks the required per-rule coverage "
+            "evidence (unsupported risk formats, partial, missing or invalid coverage). "
+            "Default behaviour is unchanged. Exit 0 is never a safety guarantee."
+        ),
+    )
+    mg_diff_parser.add_argument(
+        "--require-coverage",
+        action="append",
+        default=None,
+        metavar="FAMILY",
+        help=(
+            "ModelGate rule family that must have coverage evidence (repeatable; implies "
+            "--strict-coverage and replaces the default family set)."
+        ),
+    )
+    mg_diff_parser.add_argument(
         "--allow-repo-mismatch",
         action="store_true",
         help=(
@@ -1277,6 +1299,14 @@ def _run_modelgate_diff(args: argparse.Namespace) -> int:
             baseline_rules=load_rule_catalog(args.baseline_rules) if args.baseline_rules else None,
             current_rules=load_rule_catalog(args.current_rules) if args.current_rules else None,
         )
+        required = cast(list[str] | None, getattr(args, "require_coverage", None))
+        if bool(getattr(args, "strict_coverage", False)) or required:
+            delta["strict_coverage"] = evaluate_strict_coverage(
+                load_modelgate_report(args.current),
+                delta.get("current_scan_coverage") or {},
+                required,
+            )
+            delta["canonical_sha256"] = delta_canonical_sha256(delta)
     except (ModelGateIngestError, SbomError) as exc:
         print(f"modelgate-diff error: {exc}", file=sys.stderr)
         return EXIT_C_SCRM_ERROR

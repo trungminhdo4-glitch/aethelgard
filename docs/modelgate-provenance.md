@@ -113,14 +113,41 @@ CI exit codes (non-colliding with AethelGard global exit codes `0..11` in `aethe
 
 | Exit code | Constant | Meaning |
 |---:|---|---|
-| `0` | — | Clean / successful analysis (valid complete coverage, no findings requiring review) |
+| `0` | — | No gate triggered (valid complete coverage, no findings requiring review). **Not a safety guarantee**: without `--strict-coverage`, unsupported and header-only files can still be uninspected |
 | `1` | `EXIT_INTERNAL_ERROR` | Technical / internal error (unexpected exception or output write failure) |
 | `2` | (`argparse`) | Invalid CLI usage (missing required flags or invalid option values) |
 | `5` | `EXIT_C_SCRM_ERROR` | Invalid inputs (malformed JSON/SARIF/SBOM, oversized report, missing/mismatched `repo.id`) |
 | `12` | `EXIT_MODELGATE_REVIEW_REQUIRED` | Findings requiring review (new or escalated findings, severity/`trust_remote_code` regression, or same-revision semantic drift) |
-| `13` | `EXIT_MODELGATE_INCOMPLETE` | Incomplete or unverifiable analysis (incomplete/absent/invalid coverage, unverifiable findings, or missing repo/revision identity) |
+| `13` | `EXIT_MODELGATE_INCOMPLETE` | Incomplete or unverifiable analysis (incomplete/absent/invalid coverage, unverifiable findings, or missing repo/revision identity; with `--strict-coverage` also missing per-rule coverage evidence) |
 
-Precedence: errors (`1`/`2`/`5`) > findings requiring review (`12`) > incomplete/unverifiable (`13`) > clean (`0`).
+Precedence: errors (`1`/`2`/`5`) > findings requiring review (`12`) > incomplete/unverifiable (`13`) > no gate (`0`).
+The exit code shows only the highest gate. All active gates stay listed in the output
+(`Active Gate States`): a run with new findings **and** incomplete coverage exits `12`, and it
+lists both `review_required_findings` and `incomplete_or_unverifiable_coverage`.
+
+### Strict coverage (opt-in)
+
+`--strict-coverage` checks the current report's per-rule coverage
+(`analysis.scan_coverage.rule_families`) and adds a `strict_coverage` block to the delta. The block
+is covered by `canonical_sha256`. Without the flag, the output is unchanged. The current report gets
+exactly one of six states:
+
+| State | Meaning | Satisfies strict mode |
+|---|---|---|
+| `complete_in_scope` | every required family ran fully on its in-scope files | yes |
+| `sufficient_for_rule` | required families covered as far as their rules need (e.g. `header_inspected` weights for the header rules) | yes |
+| `partial` | a required family covered only in part, or `complete: false` | no → `13` |
+| `unsupported_relevant` | files of a format with a load-time code risk (pickle, Keras/HDF5, NumPy, GGML) were not inspected | no → `13` |
+| `no_evidence` | coverage block, `rule_families` or a required family missing, `not_checked` with files in scope, `failed` or `unknown` | no → `13` |
+| `invalid_report` | coverage block malformed or self-contradictory | no → `13` |
+
+Default required families: `trust_config`, `auto_map_resolution`, `python_patterns`,
+`chat_templates`, `weight_headers`, `archive_containers`, `model_weights`. A family with
+`not_checked` and `in_scope: 0` is `not_applicable`. A default family the report does not emit
+(older ModelGate) is listed as `not_reported` and does not fail. `--require-coverage FAMILY`
+(repeatable) replaces the default set, implies strict mode, and makes a missing family fail.
+`model_card` (mention count by design) and `revision_pin` (only with `--pin`) are not required by
+default. Strict `satisfied: true` means the evidence is present; it is not a safety guarantee.
 
 ## 7. Limits
 
