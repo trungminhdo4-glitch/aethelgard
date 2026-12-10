@@ -107,6 +107,7 @@ from aethelgard.sbom import (
     build_sbom_inventory,
 )
 from aethelgard.sbom_diff import run_sbom_diff
+from aethelgard.sbom_policy import render_sbom_policy_markdown, run_sbom_policy_check
 from aethelgard.supplier_profile import (
     SupplierProfileContractError,
     validate_supplier_profile_contract,
@@ -667,6 +668,40 @@ def build_parser() -> argparse.ArgumentParser:
         "--fail-on-checksum-change",
         action="store_true",
         help="Exit with code 1 if any component changed checksum without changing version.",
+    )
+    sbom_policy_parser = sbom_subparsers.add_parser(
+        "policy-check",
+        help="Evaluate an SBOM release diff against a declarative JSON policy.",
+    )
+    sbom_policy_parser.add_argument(
+        "--base",
+        required=True,
+        type=Path,
+        help="Baseline CycloneDX SBOM or inventory JSON file.",
+    )
+    sbom_policy_parser.add_argument(
+        "--current",
+        required=True,
+        type=Path,
+        help="Current CycloneDX SBOM or inventory JSON file.",
+    )
+    sbom_policy_parser.add_argument(
+        "--policy",
+        required=True,
+        type=Path,
+        help="Declarative SBOM policy JSON file.",
+    )
+    sbom_policy_parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Optional output directory for sbom_policy_eval.json and sbom_policy_eval.md.",
+    )
+    sbom_policy_parser.add_argument(
+        "--format",
+        choices=("json", "markdown"),
+        default="json",
+        help="Stdout output format when --out is omitted (default: json).",
     )
 
     release_review_parser = subparsers.add_parser(
@@ -1705,25 +1740,46 @@ def _run_release_review(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_sbom_policy_check_cli(args: argparse.Namespace) -> int:
+    out_dir = cast(Path | None, args.out)
+    evaluation = run_sbom_policy_check(
+        cast(Path, args.base),
+        cast(Path, args.current),
+        cast(Path, args.policy),
+        out_dir,
+    )
+    if out_dir is None:
+        if args.format == "markdown":
+            print(render_sbom_policy_markdown(evaluation), end="")
+        else:
+            print(json.dumps(evaluation, indent=2, sort_keys=True))
+    return 0 if evaluation["decision"] == "allow" else 1
+
+
+def _run_sbom_diff_cli(args: argparse.Namespace) -> int:
+    out_dir = cast(Path | None, args.out)
+    diff = run_sbom_diff(
+        cast(Path, args.base),
+        cast(Path, args.current),
+        out_dir,
+    )
+    if out_dir is None:
+        print(json.dumps(diff, indent=2, sort_keys=True))
+    summary = cast(Mapping[str, object], diff["summary"])
+    failed = (
+        (bool(args.fail_on_removed_license) and bool(summary["has_removed_licenses"]))
+        or (bool(args.fail_on_new_gaps) and bool(summary["has_new_gaps"]))
+        or (bool(args.fail_on_checksum_change) and bool(summary["has_checksum_changes"]))
+    )
+    return 1 if failed else 0
+
+
 def _run_sbom(args: argparse.Namespace) -> int:
     try:
         if args.sbom_command == "diff":
-            out_dir = cast(Path | None, args.out)
-            diff = run_sbom_diff(
-                cast(Path, args.base),
-                cast(Path, args.current),
-                out_dir,
-            )
-            if out_dir is None:
-                print(json.dumps(diff, indent=2, sort_keys=True))
-            summary = cast(Mapping[str, object], diff["summary"])
-            if bool(args.fail_on_removed_license) and bool(summary["has_removed_licenses"]):
-                return 1
-            if bool(args.fail_on_new_gaps) and bool(summary["has_new_gaps"]):
-                return 1
-            if bool(args.fail_on_checksum_change) and bool(summary["has_checksum_changes"]):
-                return 1
-            return 0
+            return _run_sbom_diff_cli(args)
+        if args.sbom_command == "policy-check":
+            return _run_sbom_policy_check_cli(args)
         output_path = _resolve_output_path(cast(Path, args.out))
         if args.sbom_command == "ingest":
             build_sbom_inventory(cast(Path, args.input), output_path)
