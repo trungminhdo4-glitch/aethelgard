@@ -32,8 +32,11 @@ MODELGATE_BRIDGE_SCHEMA_VERSION: Final[str] = "1.3"
 # Identifier of the canonical representation used for every digest below (see
 # docs/modelgate-provenance.md). Bump it whenever the canonical form changes.
 CANONICALIZATION_ID: Final[str] = "aethelgard-modelgate-canonical/1"
+# "header_inspected" (ModelGate report 1.0): a weight header was read, tensor
+# payload bytes were not. It is valid coverage but never "file_rescanned_fully".
 COVERAGE_STATES: Final[tuple[str, ...]] = (
     "full",
+    "header_inspected",
     "partial",
     "unsupported",
     "not_checked",

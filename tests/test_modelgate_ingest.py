@@ -21,6 +21,7 @@ from aethelgard.errors import EXIT_INTERNAL_ERROR
 from aethelgard.modelgate_ingest import (
     ModelGateIngestError,
     classify_modelgate_diff_exit_code,
+    coverage_state,
     diff_modelgate_snapshots,
     ingest_modelgate_snapshot,
     load_rule_catalog,
@@ -709,3 +710,32 @@ def test_cli_exit_codes_all_five_categories(
         cli_main(["modelgate-diff", "--baseline", str(clean_base), "--current", str(clean_curr)])
         == EXIT_INTERNAL_ERROR
     )
+
+
+def test_header_inspected_is_valid_coverage_but_never_resolves_absence(tmp_path: Path) -> None:
+    # ModelGate report 1.0 adds "header_inspected": the weight header was read,
+    # tensor payload bytes were not. It must parse as valid coverage, and a
+    # finding that disappears from such a file stays unverifiable.
+    base = _make_report(
+        revision="rev-a",
+        findings=[
+            {"rule": "MG-ST-001", "severity": "high", "file": "model.safetensors", "line": 0,
+             "message": "w"},
+            {"rule": "MG-A", "severity": "high", "file": "a.py", "line": 3, "message": "a"},
+        ],
+    )
+    curr = _with_artifacts(
+        _make_report(revision="rev-b"),
+        {"a.py": "full", "model.safetensors": "header_inspected"},
+    )
+    snap = ingest_modelgate_snapshot(_write_json(tmp_path / "c.json", curr))
+    cov = snap["scan_coverage"]
+    assert coverage_state(cov) == "valid", cov.get("unverified_reasons")
+    assert cov["artifact_status"]["model.safetensors"] == "header_inspected"
+    d = diff_modelgate_snapshots(
+        ingest_modelgate_snapshot(_write_json(tmp_path / "b.json", base)), snap
+    )
+    assert [f["rule_id"] for f in d["absent_findings"]] == ["MG-A"]
+    assert [(f["rule_id"], f["unverifiable_reasons"]) for f in d["unverifiable_findings"]] == [
+        ("MG-ST-001", ["artifact_header_inspected"])
+    ]

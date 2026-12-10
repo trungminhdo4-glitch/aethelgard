@@ -97,7 +97,7 @@
   },
   "definitions": {
     "severity": {"enum": ["info", "low", "medium", "high", "critical"]},
-    "coverageState": {"enum": ["full", "partial", "unsupported", "not_checked", "failed", "unknown"]},
+    "coverageState": {"enum": ["full", "header_inspected", "partial", "unsupported", "not_checked", "failed", "unknown"]},
     "finding": {
       "type": "object",
       "additionalProperties": false,
@@ -137,6 +137,7 @@
           "additionalProperties": false,
           "properties": {
             "full": {"type": "integer", "minimum": 0},
+            "header_inspected": {"type": "integer", "minimum": 0},
             "partial": {"type": "integer", "minimum": 0},
             "unsupported": {"type": "integer", "minimum": 0},
             "not_checked": {"type": "integer", "minimum": 0},
