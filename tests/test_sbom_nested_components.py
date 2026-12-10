@@ -8,6 +8,7 @@ from typing import cast
 
 import pytest
 
+from aethelgard import sbom
 from aethelgard.sbom import (
     MAX_COMPONENT_NESTING_DEPTH,
     SbomError,
@@ -89,3 +90,23 @@ def test_nesting_deeper_than_limit_is_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(SbomError, match="nesting depth"):
         build_sbom_inventory(sbom_path)
+
+
+def test_component_limit_stops_before_reading_excess_children(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sbom, "MAX_COMPONENTS", 2)
+    path = tmp_path / "components.json"
+    components = [{"name": "parent", "components": [{"name": "child"}]}]
+    document: dict[str, object] = {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.5",
+        "components": components,
+    }
+    _write_document(path, document)
+    assert build_sbom_inventory(path)["component_count"] == 2
+
+    components.append({"name": "excess", "components": "invalid"})
+    _write_document(path, document)
+    with pytest.raises(SbomError, match="components exceed maximum count"):
+        build_sbom_inventory(path)
