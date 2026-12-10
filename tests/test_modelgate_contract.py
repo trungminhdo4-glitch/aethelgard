@@ -15,11 +15,12 @@ import hashlib
 import json
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
-from aethelgard.cli import MODELGATE_REVIEW_REQUIRED_EXIT_CODE, main as cli_main
+from aethelgard.cli import MODELGATE_REVIEW_REQUIRED_EXIT_CODE
+from aethelgard.cli import main as cli_main
 from aethelgard.jsonschema_lite import (
     SchemaSet,
     UnsupportedSchemaKeyword,
@@ -47,7 +48,7 @@ T0 = datetime(2026, 12, 8, 12, 0, 0, tzinfo=UTC)
 
 
 def _load(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    return cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
 
 
 def _write(tmp: Path, name: str, payload: dict[str, Any]) -> Path:
@@ -225,7 +226,7 @@ def test_differing_scanner_versions_without_rule_catalogs(tmp_path: Path) -> Non
 
 
 def test_differing_rule_catalogs_make_absence_unverifiable(tmp_path: Path) -> None:
-    rules = _load(P17 / "rules.json")
+    rules = cast(list[dict[str, Any]], json.loads((P17 / "rules.json").read_text(encoding="utf-8")))
     changed = copy.deepcopy(rules)
     for r in changed:
         if r["id"] == "MG-NET-001":

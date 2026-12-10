@@ -1,16 +1,21 @@
-"""Regression tests for instance equality in jsonschema_lite (found by the phase-18 differential test).
+"""Regression tests for instance equality in jsonschema_lite.
 
-Each case was accepted by jsonschema_lite before the fix and rejected by both Ajv 8.20 and python-jsonschema 4.26.
+Found by the phase-18 differential test: each case was accepted by jsonschema_lite
+before the fix and rejected by both Ajv 8.20 and python-jsonschema 4.26.
 """
 
+from __future__ import annotations
+
 import json
+from pathlib import Path
+from typing import Any
 
 import pytest
 
 from aethelgard.jsonschema_lite import SchemaSet
 
 
-def _validate(tmp_path, schema, instance):
+def _validate(tmp_path: Path, schema: dict[str, Any], instance: Any) -> list[str]:
     p = tmp_path / "s.json"
     p.write_text(json.dumps(schema), encoding="utf-8")
     return SchemaSet(p).validate(instance)
@@ -30,5 +35,7 @@ def _validate(tmp_path, schema, instance):
         ({"const": "1"}, 1, False),
     ],
 )
-def test_json_equality(tmp_path, schema, instance, valid):
+def test_json_equality(
+    tmp_path: Path, schema: dict[str, Any], instance: Any, valid: bool
+) -> None:
     assert (not _validate(tmp_path, schema, instance)) is valid

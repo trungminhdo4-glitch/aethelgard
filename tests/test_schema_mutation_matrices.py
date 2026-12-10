@@ -236,32 +236,102 @@ MODELGATE_MUTATIONS: list[tuple[str, str, Mutator]] = [
     # missing_required
     ("missing_root_summary", "missing_required", lambda d: _del(d, "summary")),
     ("missing_tool_mode", "missing_required", lambda d: _del(d, "tool", "mode")),
-    ("missing_finding_remediation", "missing_required", lambda d: _del(d, "findings", 0, "remediation")),
-    ("missing_coverage_complete", "missing_required", lambda d: _del(d, "analysis", "scan_coverage", "complete")),
+    (
+        "missing_finding_remediation",
+        "missing_required",
+        lambda d: _del(d, "findings", 0, "remediation"),
+    ),
+    (
+        "missing_coverage_complete",
+        "missing_required",
+        lambda d: _del(d, "analysis", "scan_coverage", "complete"),
+    ),
     # wrong_type
     ("finding_line_as_string", "wrong_type", lambda d: _set(d, "12", "findings", 0, "line")),
     ("summary_high_as_bool", "wrong_type", lambda d: _set(d, True, "summary", "high")),
-    ("trust_flag_as_string", "wrong_type", lambda d: _set(d, "true", "trust_remote_code", "config_flag")),
-    ("coverage_complete_as_int", "wrong_type", lambda d: _set(d, 1, "analysis", "scan_coverage", "complete")),
+    (
+        "trust_flag_as_string",
+        "wrong_type",
+        lambda d: _set(d, "true", "trust_remote_code", "config_flag"),
+    ),
+    (
+        "coverage_complete_as_int",
+        "wrong_type",
+        lambda d: _set(d, 1, "analysis", "scan_coverage", "complete"),
+    ),
     # invalid_enum_or_const
-    ("wrong_schema_version_const", "invalid_enum_or_const", lambda d: _set(d, "2.0", "schema_version")),
-    ("wrong_tool_mode_const", "invalid_enum_or_const", lambda d: _set(d, "dynamic-exec", "tool", "mode")),
+    (
+        "wrong_schema_version_const",
+        "invalid_enum_or_const",
+        lambda d: _set(d, "2.0", "schema_version"),
+    ),
+    (
+        "wrong_tool_mode_const",
+        "invalid_enum_or_const",
+        lambda d: _set(d, "dynamic-exec", "tool", "mode"),
+    ),
     ("invalid_repo_type_enum", "invalid_enum_or_const", lambda d: _set(d, "space", "repo", "type")),
-    ("invalid_summary_exit_code_enum", "invalid_enum_or_const", lambda d: _set(d, 2, "summary", "exit_code")),
-    ("invalid_artifact_status_enum", "invalid_enum_or_const", lambda d: _set(d, "safe", "analysis", "scan_coverage", "artifacts", 0, "status")),
+    (
+        "invalid_summary_exit_code_enum",
+        "invalid_enum_or_const",
+        lambda d: _set(d, 2, "summary", "exit_code"),
+    ),
+    (
+        "invalid_artifact_status_enum",
+        "invalid_enum_or_const",
+        lambda d: _set(d, "safe", "analysis", "scan_coverage", "artifacts", 0, "status"),
+    ),
     # extra_disallowed_property
     ("extra_root_property", "extra_disallowed_property", lambda d: _set(d, "x", "undeclared_root")),
-    ("extra_finding_property", "extra_disallowed_property", lambda d: _set(d, 0.9, "findings", 0, "confidence")),
-    ("extra_status_counts_key", "extra_disallowed_property", lambda d: _set(d, 1, "analysis", "scan_coverage", "status_counts", "skipped")),
+    (
+        "extra_finding_property",
+        "extra_disallowed_property",
+        lambda d: _set(d, 0.9, "findings", 0, "confidence"),
+    ),
+    (
+        "extra_status_counts_key",
+        "extra_disallowed_property",
+        lambda d: _set(d, 1, "analysis", "scan_coverage", "status_counts", "skipped"),
+    ),
     # malformed_pattern_or_bound
-    ("malformed_rule_id_pattern", "malformed_pattern_or_bound", lambda d: _set(d, "INVALID_RULE", "findings", 0, "rule")),
+    (
+        "malformed_rule_id_pattern",
+        "malformed_pattern_or_bound",
+        lambda d: _set(d, "INVALID_RULE", "findings", 0, "rule"),
+    ),
     ("empty_repo_id_minlength", "malformed_pattern_or_bound", lambda d: _set(d, "", "repo", "id")),
-    ("zero_finding_line_minimum", "malformed_pattern_or_bound", lambda d: _set(d, 0, "findings", 0, "line")),
-    ("negative_counter_minimum", "malformed_pattern_or_bound", lambda d: _set(d, -1, "trust_remote_code", "auto_map_count")),
+    (
+        "zero_finding_line_minimum",
+        "malformed_pattern_or_bound",
+        lambda d: _set(d, 0, "findings", 0, "line"),
+    ),
+    (
+        "negative_counter_minimum",
+        "malformed_pattern_or_bound",
+        lambda d: _set(d, -1, "trust_remote_code", "auto_map_count"),
+    ),
     # nested_structure_violation
-    ("artifacts_object_instead_of_array", "nested_structure_violation", lambda d: _set(d, {"modeling.py": "full"}, "analysis", "scan_coverage", "artifacts")),
-    ("rule_family_missing_required_fields", "nested_structure_violation", lambda d: _set(d, [{"family": "python_patterns"}], "analysis", "scan_coverage", "rule_families")),
-    ("delta_change_missing_path", "nested_structure_violation", lambda d: _set(d, {"pinned_revision": "a", "current_revision": "b", "changes": [{"change": "added"}]}, "delta")),
+    (
+        "artifacts_object_instead_of_array",
+        "nested_structure_violation",
+        lambda d: _set(d, {"modeling.py": "full"}, "analysis", "scan_coverage", "artifacts"),
+    ),
+    (
+        "rule_family_missing_required_fields",
+        "nested_structure_violation",
+        lambda d: _set(
+            d, [{"family": "python_patterns"}], "analysis", "scan_coverage", "rule_families"
+        ),
+    ),
+    (
+        "delta_change_missing_path",
+        "nested_structure_violation",
+        lambda d: _set(
+            d,
+            {"pinned_revision": "a", "current_revision": "b", "changes": [{"change": "added"}]},
+            "delta",
+        ),
+    ),
 ]
 
 
@@ -274,31 +344,128 @@ SARIF_MUTATIONS: list[tuple[str, str, Mutator]] = [
     ("missing_version", "missing_required", lambda d: _del(d, "version")),
     ("missing_runs", "missing_required", lambda d: _del(d, "runs")),
     ("missing_run_tool", "missing_required", lambda d: _del(d, "runs", 0, "tool")),
-    ("missing_driver_name", "missing_required", lambda d: _del(d, "runs", 0, "tool", "driver", "name")),
-    ("missing_result_message", "missing_required", lambda d: _del(d, "runs", 0, "results", 0, "message")),
+    (
+        "missing_driver_name",
+        "missing_required",
+        lambda d: _del(d, "runs", 0, "tool", "driver", "name"),
+    ),
+    (
+        "missing_result_message",
+        "missing_required",
+        lambda d: _del(d, "runs", 0, "results", 0, "message"),
+    ),
     # wrong_type
     ("runs_as_object", "wrong_type", lambda d: _set(d, {}, "runs")),
-    ("region_start_line_as_string", "wrong_type", lambda d: _set(d, "12", "runs", 0, "results", 0, "locations", 0, "physicalLocation", "region", "startLine")),
-    ("execution_successful_as_string", "wrong_type", lambda d: _set(d, "true", "runs", 0, "invocations", 0, "executionSuccessful")),
-    ("partial_fingerprints_non_string_val", "wrong_type", lambda d: _set(d, 42, "runs", 0, "results", 0, "partialFingerprints", "primaryLocationLineHash")),
+    (
+        "region_start_line_as_string",
+        "wrong_type",
+        lambda d: _set(
+            d,
+            "12",
+            "runs",
+            0,
+            "results",
+            0,
+            "locations",
+            0,
+            "physicalLocation",
+            "region",
+            "startLine",
+        ),
+    ),
+    (
+        "execution_successful_as_string",
+        "wrong_type",
+        lambda d: _set(d, "true", "runs", 0, "invocations", 0, "executionSuccessful"),
+    ),
+    (
+        "partial_fingerprints_non_string_val",
+        "wrong_type",
+        lambda d: _set(
+            d, 42, "runs", 0, "results", 0, "partialFingerprints", "primaryLocationLineHash"
+        ),
+    ),
     # invalid_enum_or_const
     ("invalid_sarif_version", "invalid_enum_or_const", lambda d: _set(d, "2.0.0", "version")),
-    ("invalid_result_level", "invalid_enum_or_const", lambda d: _set(d, "fatal", "runs", 0, "results", 0, "level")),
-    ("invalid_baseline_state", "invalid_enum_or_const", lambda d: _set(d, "resolved", "runs", 0, "results", 0, "baselineState")),
-    ("invalid_result_kind", "invalid_enum_or_const", lambda d: _set(d, "vulnerability", "runs", 0, "results", 0, "kind")),
-    ("invalid_column_kind", "invalid_enum_or_const", lambda d: _set(d, "bytes", "runs", 0, "columnKind")),
+    (
+        "invalid_result_level",
+        "invalid_enum_or_const",
+        lambda d: _set(d, "fatal", "runs", 0, "results", 0, "level"),
+    ),
+    (
+        "invalid_baseline_state",
+        "invalid_enum_or_const",
+        lambda d: _set(d, "resolved", "runs", 0, "results", 0, "baselineState"),
+    ),
+    (
+        "invalid_result_kind",
+        "invalid_enum_or_const",
+        lambda d: _set(d, "vulnerability", "runs", 0, "results", 0, "kind"),
+    ),
+    (
+        "invalid_column_kind",
+        "invalid_enum_or_const",
+        lambda d: _set(d, "bytes", "runs", 0, "columnKind"),
+    ),
     # extra_disallowed_property
     ("extra_root_property", "extra_disallowed_property", lambda d: _set(d, True, "customRoot")),
-    ("extra_result_property_outside_bag", "extra_disallowed_property", lambda d: _set(d, "critical", "runs", 0, "results", 0, "severity")),
-    ("extra_physical_location_property", "extra_disallowed_property", lambda d: _set(d, "x", "runs", 0, "results", 0, "locations", 0, "physicalLocation", "extraField")),
+    (
+        "extra_result_property_outside_bag",
+        "extra_disallowed_property",
+        lambda d: _set(d, "critical", "runs", 0, "results", 0, "severity"),
+    ),
+    (
+        "extra_physical_location_property",
+        "extra_disallowed_property",
+        lambda d: _set(
+            d, "x", "runs", 0, "results", 0, "locations", 0, "physicalLocation", "extraField"
+        ),
+    ),
     # malformed_pattern_or_bound
-    ("malformed_driver_guid_pattern", "malformed_pattern_or_bound", lambda d: _set(d, "not-a-valid-guid", "runs", 0, "tool", "driver", "guid")),
-    ("malformed_language_pattern", "malformed_pattern_or_bound", lambda d: _set(d, "123", "runs", 0, "language")),
-    ("zero_start_line_minimum", "malformed_pattern_or_bound", lambda d: _set(d, 0, "runs", 0, "results", 0, "locations", 0, "physicalLocation", "region", "startLine")),
+    (
+        "malformed_driver_guid_pattern",
+        "malformed_pattern_or_bound",
+        lambda d: _set(d, "not-a-valid-guid", "runs", 0, "tool", "driver", "guid"),
+    ),
+    (
+        "malformed_language_pattern",
+        "malformed_pattern_or_bound",
+        lambda d: _set(d, "123", "runs", 0, "language"),
+    ),
+    (
+        "zero_start_line_minimum",
+        "malformed_pattern_or_bound",
+        lambda d: _set(
+            d, 0, "runs", 0, "results", 0, "locations", 0, "physicalLocation", "region", "startLine"
+        ),
+    ),
     # nested_structure_violation
-    ("properties_bag_not_object", "nested_structure_violation", lambda d: _set(d, ["bad"], "runs", 0, "results", 0, "properties")),
-    ("results_contains_primitive", "nested_structure_violation", lambda d: _set(d, ["not-a-result"], "runs", 0, "results")),
-    ("artifact_location_not_object", "nested_structure_violation", lambda d: _set(d, "modeling.py", "runs", 0, "results", 0, "locations", 0, "physicalLocation", "artifactLocation")),
+    (
+        "properties_bag_not_object",
+        "nested_structure_violation",
+        lambda d: _set(d, ["bad"], "runs", 0, "results", 0, "properties"),
+    ),
+    (
+        "results_contains_primitive",
+        "nested_structure_violation",
+        lambda d: _set(d, ["not-a-result"], "runs", 0, "results"),
+    ),
+    (
+        "artifact_location_not_object",
+        "nested_structure_violation",
+        lambda d: _set(
+            d,
+            "modeling.py",
+            "runs",
+            0,
+            "results",
+            0,
+            "locations",
+            0,
+            "physicalLocation",
+            "artifactLocation",
+        ),
+    ),
 ]
 
 
@@ -315,26 +482,78 @@ CYCLONEDX_MUTATIONS: list[tuple[str, str, Mutator]] = [
     # wrong_type
     ("version_as_string", "wrong_type", lambda d: _set(d, "1", "version")),
     ("components_as_object", "wrong_type", lambda d: _set(d, {}, "components")),
-    ("depends_on_as_string", "wrong_type", lambda d: _set(d, "file-modeling", "dependencies", 0, "dependsOn")),
+    (
+        "depends_on_as_string",
+        "wrong_type",
+        lambda d: _set(d, "file-modeling", "dependencies", 0, "dependsOn"),
+    ),
     # invalid_enum_or_const
     ("invalid_bom_format_enum", "invalid_enum_or_const", lambda d: _set(d, "SPDX", "bomFormat")),
-    ("invalid_component_type_enum", "invalid_enum_or_const", lambda d: _set(d, "dataset-blob", "components", 0, "type")),
-    ("invalid_component_scope_enum", "invalid_enum_or_const", lambda d: _set(d, "mandatory", "components", 0, "scope")),
-    ("invalid_hash_alg_enum", "invalid_enum_or_const", lambda d: _set(d, "MD4", "components", 0, "hashes", 0, "alg")),
-    ("invalid_spdx_license_ref_enum", "invalid_enum_or_const", lambda d: _set(d, "NOT-A-VALID-SPDX-ID", "components", 0, "licenses", 0, "license", "id")),
+    (
+        "invalid_component_type_enum",
+        "invalid_enum_or_const",
+        lambda d: _set(d, "dataset-blob", "components", 0, "type"),
+    ),
+    (
+        "invalid_component_scope_enum",
+        "invalid_enum_or_const",
+        lambda d: _set(d, "mandatory", "components", 0, "scope"),
+    ),
+    (
+        "invalid_hash_alg_enum",
+        "invalid_enum_or_const",
+        lambda d: _set(d, "MD4", "components", 0, "hashes", 0, "alg"),
+    ),
+    (
+        "invalid_spdx_license_ref_enum",
+        "invalid_enum_or_const",
+        lambda d: _set(d, "NOT-A-VALID-SPDX-ID", "components", 0, "licenses", 0, "license", "id"),
+    ),
     # extra_disallowed_property
     ("extra_root_property", "extra_disallowed_property", lambda d: _set(d, 1, "undeclaredRoot")),
-    ("extra_component_property", "extra_disallowed_property", lambda d: _set(d, True, "components", 0, "undeclaredProp")),
-    ("extra_hash_property", "extra_disallowed_property", lambda d: _set(d, "extra", "components", 0, "hashes", 0, "extra")),
+    (
+        "extra_component_property",
+        "extra_disallowed_property",
+        lambda d: _set(d, True, "components", 0, "undeclaredProp"),
+    ),
+    (
+        "extra_hash_property",
+        "extra_disallowed_property",
+        lambda d: _set(d, "extra", "components", 0, "hashes", 0, "extra"),
+    ),
     # malformed_pattern_or_bound
-    ("malformed_serial_number_urn", "malformed_pattern_or_bound", lambda d: _set(d, "not-a-urn-uuid", "serialNumber")),
-    ("malformed_hash_content_hex", "malformed_pattern_or_bound", lambda d: _set(d, "zzzz-not-hex!", "components", 0, "hashes", 0, "content")),
+    (
+        "malformed_serial_number_urn",
+        "malformed_pattern_or_bound",
+        lambda d: _set(d, "not-a-urn-uuid", "serialNumber"),
+    ),
+    (
+        "malformed_hash_content_hex",
+        "malformed_pattern_or_bound",
+        lambda d: _set(d, "zzzz-not-hex!", "components", 0, "hashes", 0, "content"),
+    ),
     ("zero_version_minimum", "malformed_pattern_or_bound", lambda d: _set(d, 0, "version")),
     # nested_structure_violation
-    ("metadata_component_missing_type", "nested_structure_violation", lambda d: _del(d, "metadata", "component", "type")),
-    ("hash_missing_content", "nested_structure_violation", lambda d: _del(d, "components", 0, "hashes", 0, "content")),
-    ("dependency_missing_ref", "nested_structure_violation", lambda d: _del(d, "dependencies", 0, "ref")),
-    ("external_reference_missing_url", "nested_structure_violation", lambda d: _del(d, "components", 0, "externalReferences", 0, "url")),
+    (
+        "metadata_component_missing_type",
+        "nested_structure_violation",
+        lambda d: _del(d, "metadata", "component", "type"),
+    ),
+    (
+        "hash_missing_content",
+        "nested_structure_violation",
+        lambda d: _del(d, "components", 0, "hashes", 0, "content"),
+    ),
+    (
+        "dependency_missing_ref",
+        "nested_structure_violation",
+        lambda d: _del(d, "dependencies", 0, "ref"),
+    ),
+    (
+        "external_reference_missing_url",
+        "nested_structure_violation",
+        lambda d: _del(d, "components", 0, "externalReferences", 0, "url"),
+    ),
 ]
 
 

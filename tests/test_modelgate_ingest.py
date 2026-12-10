@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -12,6 +13,8 @@ from aethelgard.cli import (
     C_SCRM_ERROR_EXIT_CODE,
     MODELGATE_INCOMPLETE_EXIT_CODE,
     MODELGATE_REVIEW_REQUIRED_EXIT_CODE,
+)
+from aethelgard.cli import (
     main as cli_main,
 )
 from aethelgard.errors import EXIT_INTERNAL_ERROR
@@ -28,7 +31,7 @@ from aethelgard.modelgate_ingest import (
 GOLDEN_DIR = Path(__file__).resolve().parent / "fixtures" / "modelgate_golden"
 
 
-def _write_json(path: Path, payload: dict) -> Path:
+def _write_json(path: Path, payload: dict[str, Any]) -> Path:
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     return path
 
@@ -38,10 +41,10 @@ def _make_report(
     repo_id: str = "org/model-x",
     revision: str = "rev-1",
     tool_version: str = "0.2.0",
-    findings: list[dict] | None = None,
+    findings: list[dict[str, Any]] | None = None,
     scan_complete: bool = True,
     unverified_reasons: list[str] | None = None,
-) -> dict:
+) -> dict[str, Any]:
     f_list = findings or []
     counts = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
     for f in f_list:
@@ -61,7 +64,8 @@ def _make_report(
             "analyzed_files": ["modeling.py"],
             "scan_coverage": {
                 "complete": scan_complete,
-                "unverified_reasons": unverified_reasons or ([] if scan_complete else ["auto_map_target_missing"]),
+                "unverified_reasons": unverified_reasons
+                or ([] if scan_complete else ["auto_map_target_missing"]),
                 "python_files_analyzed": 1,
                 "python_files_skipped": 0 if scan_complete else 1,
                 "auto_map_unverified": 0 if scan_complete else 1,
@@ -69,7 +73,11 @@ def _make_report(
         },
         "trust_remote_code": {"config_flag": False, "auto_map_count": 1, "card_mentions": 0},
         "findings": f_list,
-        "summary": {**counts, "worst": worst, "exit_code": 1 if counts["critical"] + counts["high"] > 0 else 0},
+        "summary": {
+            **counts,
+            "worst": worst,
+            "exit_code": 1 if counts["critical"] + counts["high"] > 0 else 0,
+        },
     }
 
 
@@ -87,15 +95,23 @@ def test_real_producer_golden_fixtures_manifest_and_cli_diff(tmp_path: Path) -> 
     out_json = tmp_path / "delta.json"
     out_md = tmp_path / "delta.md"
 
-    rc = cli_main([
-        "modelgate-diff",
-        "--baseline", str(GOLDEN_DIR / "baseline_rev_a.json"),
-        "--current", str(GOLDEN_DIR / "current_rev_b.json"),
-        "--baseline-sbom", str(GOLDEN_DIR / "baseline_rev_a.cdx.json"),
-        "--current-sbom", str(GOLDEN_DIR / "current_rev_b.cdx.json"),
-        "--format", "json",
-        "--out", str(out_json),
-    ])
+    rc = cli_main(
+        [
+            "modelgate-diff",
+            "--baseline",
+            str(GOLDEN_DIR / "baseline_rev_a.json"),
+            "--current",
+            str(GOLDEN_DIR / "current_rev_b.json"),
+            "--baseline-sbom",
+            str(GOLDEN_DIR / "baseline_rev_a.cdx.json"),
+            "--current-sbom",
+            str(GOLDEN_DIR / "current_rev_b.cdx.json"),
+            "--format",
+            "json",
+            "--out",
+            str(out_json),
+        ]
+    )
     assert rc == MODELGATE_REVIEW_REQUIRED_EXIT_CODE
     delta = json.loads(out_json.read_text(encoding="utf-8"))
     assert delta["model_repo_id"] == "org/demo-model"
@@ -103,17 +119,25 @@ def test_real_producer_golden_fixtures_manifest_and_cli_diff(tmp_path: Path) -> 
     assert delta["severity_regression"] is True
     assert delta["current_worst"] == "critical"
     assert delta["current_scan_coverage"]["complete"] is False
-    assert any(f["rule_id"] == "MG-CMD-002" and f["delta_state"] == "new" for f in delta["new_findings"])
+    assert any(
+        f["rule_id"] == "MG-CMD-002" and f["delta_state"] == "new" for f in delta["new_findings"]
+    )
     assert any("current_scan_coverage_incomplete" in w for w in delta["warnings"])
     assert delta["internal_control_mappings"][0]["kind"] == "project_internal_catalog_id"
 
-    rc_md = cli_main([
-        "modelgate-diff",
-        "--baseline", str(GOLDEN_DIR / "baseline_rev_a.json"),
-        "--current", str(GOLDEN_DIR / "current_rev_b.json"),
-        "--format", "markdown",
-        "--out", str(out_md),
-    ])
+    rc_md = cli_main(
+        [
+            "modelgate-diff",
+            "--baseline",
+            str(GOLDEN_DIR / "baseline_rev_a.json"),
+            "--current",
+            str(GOLDEN_DIR / "current_rev_b.json"),
+            "--format",
+            "markdown",
+            "--out",
+            str(out_md),
+        ]
+    )
     assert rc_md == MODELGATE_REVIEW_REQUIRED_EXIT_CODE
     md = out_md.read_text(encoding="utf-8")
     assert "MG-CMD-002" in md
@@ -122,13 +146,19 @@ def test_real_producer_golden_fixtures_manifest_and_cli_diff(tmp_path: Path) -> 
 
 def test_real_producer_sarif_golden_fixtures_diff(tmp_path: Path) -> None:
     out_json = tmp_path / "sarif_delta.json"
-    rc = cli_main([
-        "modelgate-diff",
-        "--baseline", str(GOLDEN_DIR / "baseline_rev_a.sarif.json"),
-        "--current", str(GOLDEN_DIR / "current_rev_b.sarif.json"),
-        "--format", "json",
-        "--out", str(out_json),
-    ])
+    rc = cli_main(
+        [
+            "modelgate-diff",
+            "--baseline",
+            str(GOLDEN_DIR / "baseline_rev_a.sarif.json"),
+            "--current",
+            str(GOLDEN_DIR / "current_rev_b.sarif.json"),
+            "--format",
+            "json",
+            "--out",
+            str(out_json),
+        ]
+    )
     assert rc == MODELGATE_REVIEW_REQUIRED_EXIT_CODE
     delta = json.loads(out_json.read_text(encoding="utf-8"))
     assert any(f["rule_id"] == "MG-CMD-002" for f in delta["new_findings"])
@@ -141,11 +171,41 @@ def test_seven_state_delta_semantics_and_coverage_gap(tmp_path: Path) -> None:
             revision="rev-a",
             tool_version="0.1.0",
             findings=[
-                {"rule": "MG-SAME", "severity": "low", "file": "a.py", "line": 1, "message": "same"},
-                {"rule": "MG-ESC", "severity": "medium", "file": "a.py", "line": 2, "message": "esc"},
-                {"rule": "MG-DOWN", "severity": "high", "file": "a.py", "line": 3, "message": "down"},
-                {"rule": "MG-OLDNAME", "severity": "medium", "file": "a.py", "line": 4, "message": "renamed"},
-                {"rule": "MG-GONE", "severity": "high", "file": "b.py", "line": 10, "message": "absent"},
+                {
+                    "rule": "MG-SAME",
+                    "severity": "low",
+                    "file": "a.py",
+                    "line": 1,
+                    "message": "same",
+                },
+                {
+                    "rule": "MG-ESC",
+                    "severity": "medium",
+                    "file": "a.py",
+                    "line": 2,
+                    "message": "esc",
+                },
+                {
+                    "rule": "MG-DOWN",
+                    "severity": "high",
+                    "file": "a.py",
+                    "line": 3,
+                    "message": "down",
+                },
+                {
+                    "rule": "MG-OLDNAME",
+                    "severity": "medium",
+                    "file": "a.py",
+                    "line": 4,
+                    "message": "renamed",
+                },
+                {
+                    "rule": "MG-GONE",
+                    "severity": "high",
+                    "file": "b.py",
+                    "line": 10,
+                    "message": "absent",
+                },
             ],
             scan_complete=True,
         ),
@@ -156,10 +216,34 @@ def test_seven_state_delta_semantics_and_coverage_gap(tmp_path: Path) -> None:
             revision="rev-b",
             tool_version="0.2.0",
             findings=[
-                {"rule": "MG-SAME", "severity": "low", "file": "a.py", "line": 1, "message": "same"},
-                {"rule": "MG-ESC", "severity": "critical", "file": "a.py", "line": 2, "message": "esc"},
-                {"rule": "MG-DOWN", "severity": "low", "file": "a.py", "line": 3, "message": "down"},
-                {"rule": "MG-NEWNAME", "severity": "medium", "file": "a.py", "line": 4, "message": "renamed"},
+                {
+                    "rule": "MG-SAME",
+                    "severity": "low",
+                    "file": "a.py",
+                    "line": 1,
+                    "message": "same",
+                },
+                {
+                    "rule": "MG-ESC",
+                    "severity": "critical",
+                    "file": "a.py",
+                    "line": 2,
+                    "message": "esc",
+                },
+                {
+                    "rule": "MG-DOWN",
+                    "severity": "low",
+                    "file": "a.py",
+                    "line": 3,
+                    "message": "down",
+                },
+                {
+                    "rule": "MG-NEWNAME",
+                    "severity": "medium",
+                    "file": "a.py",
+                    "line": 4,
+                    "message": "renamed",
+                },
                 {"rule": "MG-NEW", "severity": "high", "file": "c.py", "line": 5, "message": "new"},
             ],
             scan_complete=True,
@@ -171,7 +255,13 @@ def test_seven_state_delta_semantics_and_coverage_gap(tmp_path: Path) -> None:
             revision="rev-b",
             tool_version="0.2.0",
             findings=[
-                {"rule": "MG-SAME", "severity": "low", "file": "a.py", "line": 1, "message": "same"},
+                {
+                    "rule": "MG-SAME",
+                    "severity": "low",
+                    "file": "a.py",
+                    "line": 1,
+                    "message": "same",
+                },
             ],
             scan_complete=False,
             unverified_reasons=["file_limit_reached"],
@@ -194,14 +284,16 @@ def test_seven_state_delta_semantics_and_coverage_gap(tmp_path: Path) -> None:
     assert d_comp["unverifiable_findings"][0]["unverifiable_reasons"] == [
         "scanner_version_changed_rule_definitions_unknown"
     ]
-    assert any("scanner_version_changed:0.1.0->0.2.0" == w for w in d_comp["warnings"])
+    assert any(w == "scanner_version_changed:0.1.0->0.2.0" for w in d_comp["warnings"])
 
     # Incomplete scan must NOT mark absent findings as resolved!
     s_inc = ingest_modelgate_snapshot(curr_incomplete_p)
     d_inc = diff_modelgate_snapshots(s_base, s_inc)
     assert d_inc["absent_findings"] == []
     assert len(d_inc["unverifiable_findings"]) == 4
-    assert all(f["delta_state"] == "unverifiable_coverage_gap" for f in d_inc["unverifiable_findings"])
+    assert all(
+        f["delta_state"] == "unverifiable_coverage_gap" for f in d_inc["unverifiable_findings"]
+    )
     md_inc = render_delta_markdown(d_inc)
     assert "Unverifiable Due to Incomplete Coverage" in md_inc
 
@@ -215,7 +307,7 @@ def test_repo_mismatch_fails_closed_by_default(tmp_path: Path) -> None:
     assert rc != 0
 
 
-def _with_artifacts(report: dict, artifacts: dict[str, str]) -> dict:
+def _with_artifacts(report: dict[str, Any], artifacts: dict[str, str]) -> dict[str, Any]:
     cov = report["analysis"]["scan_coverage"]
     cov["artifacts"] = [
         {"path": p, "status": s, "reason": "test"} for p, s in sorted(artifacts.items())
@@ -343,9 +435,27 @@ def test_markdown_renders_downgraded_renamed_and_unchanged_findings(tmp_path: Pa
         _make_report(
             revision="rev-a",
             findings=[
-                {"rule": "MG-SAME", "severity": "low", "file": "a.py", "line": 1, "message": "still here"},
-                {"rule": "MG-DOWN", "severity": "high", "file": "a.py", "line": 3, "message": "lowered"},
-                {"rule": "MG-OLDNAME", "severity": "medium", "file": "a.py", "line": 4, "message": "renamed rule"},
+                {
+                    "rule": "MG-SAME",
+                    "severity": "low",
+                    "file": "a.py",
+                    "line": 1,
+                    "message": "still here",
+                },
+                {
+                    "rule": "MG-DOWN",
+                    "severity": "high",
+                    "file": "a.py",
+                    "line": 3,
+                    "message": "lowered",
+                },
+                {
+                    "rule": "MG-OLDNAME",
+                    "severity": "medium",
+                    "file": "a.py",
+                    "line": 4,
+                    "message": "renamed rule",
+                },
             ],
             scan_complete=True,
         ),
@@ -355,14 +465,34 @@ def test_markdown_renders_downgraded_renamed_and_unchanged_findings(tmp_path: Pa
         _make_report(
             revision="rev-b",
             findings=[
-                {"rule": "MG-SAME", "severity": "low", "file": "a.py", "line": 1, "message": "still here"},
-                {"rule": "MG-DOWN", "severity": "low", "file": "a.py", "line": 3, "message": "lowered"},
-                {"rule": "MG-NEWNAME", "severity": "medium", "file": "a.py", "line": 4, "message": "renamed rule"},
+                {
+                    "rule": "MG-SAME",
+                    "severity": "low",
+                    "file": "a.py",
+                    "line": 1,
+                    "message": "still here",
+                },
+                {
+                    "rule": "MG-DOWN",
+                    "severity": "low",
+                    "file": "a.py",
+                    "line": 3,
+                    "message": "lowered",
+                },
+                {
+                    "rule": "MG-NEWNAME",
+                    "severity": "medium",
+                    "file": "a.py",
+                    "line": 4,
+                    "message": "renamed rule",
+                },
             ],
             scan_complete=True,
         ),
     )
-    delta = diff_modelgate_snapshots(ingest_modelgate_snapshot(base_p), ingest_modelgate_snapshot(curr_p))
+    delta = diff_modelgate_snapshots(
+        ingest_modelgate_snapshot(base_p), ingest_modelgate_snapshot(curr_p)
+    )
     md = render_delta_markdown(delta)
     assert "## Downgraded Findings (1)" in md
     assert "`MG-DOWN`" in md and "`high` -> `low`" in md
@@ -380,17 +510,29 @@ def test_markdown_renders_downgraded_renamed_and_unchanged_findings(tmp_path: Pa
     assert "3 finding(s) unchanged from baseline." in md_compact
 
 
-def test_cli_management_summary_format_and_sidecar(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_management_summary_format_and_sidecar(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     bp = _write_json(tmp_path / "b.json", _make_report(revision="rev-a", findings=[]))
     cp = _write_json(
         tmp_path / "c.json",
         _make_report(
             revision="rev-b",
-            findings=[{"rule": "MG-CMD-002", "severity": "critical", "file": "m.py", "line": 9, "message": "subproc"}],
+            findings=[
+                {
+                    "rule": "MG-CMD-002",
+                    "severity": "critical",
+                    "file": "m.py",
+                    "line": 9,
+                    "message": "subproc",
+                }
+            ],
         ),
     )
     # 1. --format summary to stdout
-    rc = cli_main(["modelgate-diff", "--baseline", str(bp), "--current", str(cp), "--format", "summary"])
+    rc = cli_main(
+        ["modelgate-diff", "--baseline", str(bp), "--current", str(cp), "--format", "summary"]
+    )
     assert rc == MODELGATE_REVIEW_REQUIRED_EXIT_CODE
     out = capsys.readouterr().out
     assert "# Management summary — model update `org/model-x`" in out
@@ -429,12 +571,16 @@ def test_cli_management_summary_format_and_sidecar(tmp_path: Path, capsys: pytes
     assert "- rev-b.json: 1" in with_codes
 
 
-def test_cli_exit_codes_all_five_categories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cli_exit_codes_all_five_categories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     clean_base = _write_json(
         tmp_path / "clean_base.json",
         _make_report(
             revision="rev-1",
-            findings=[{"rule": "MG-LOW", "severity": "low", "file": "a.py", "line": 1, "message": "ok"}],
+            findings=[
+                {"rule": "MG-LOW", "severity": "low", "file": "a.py", "line": 1, "message": "ok"}
+            ],
             scan_complete=True,
         ),
     )
@@ -442,12 +588,27 @@ def test_cli_exit_codes_all_five_categories(tmp_path: Path, monkeypatch: pytest.
         tmp_path / "clean_curr.json",
         _make_report(
             revision="rev-2",
-            findings=[{"rule": "MG-LOW", "severity": "low", "file": "a.py", "line": 1, "message": "ok"}],
+            findings=[
+                {"rule": "MG-LOW", "severity": "low", "file": "a.py", "line": 1, "message": "ok"}
+            ],
             scan_complete=True,
         ),
     )
     # 1. Clean / successful analysis -> 0
-    assert cli_main(["modelgate-diff", "--baseline", str(clean_base), "--current", str(clean_curr), "--out", str(tmp_path / "clean.json")]) == 0
+    assert (
+        cli_main(
+            [
+                "modelgate-diff",
+                "--baseline",
+                str(clean_base),
+                "--current",
+                str(clean_curr),
+                "--out",
+                str(tmp_path / "clean.json"),
+            ]
+        )
+        == 0
+    )
 
     # 2. Findings requiring review -> 12
     review_curr = _write_json(
@@ -461,37 +622,78 @@ def test_cli_exit_codes_all_five_categories(tmp_path: Path, monkeypatch: pytest.
             scan_complete=True,
         ),
     )
-    assert cli_main(["modelgate-diff", "--baseline", str(clean_base), "--current", str(review_curr), "--out", str(tmp_path / "rev.json")]) == MODELGATE_REVIEW_REQUIRED_EXIT_CODE
+    assert (
+        cli_main(
+            [
+                "modelgate-diff",
+                "--baseline",
+                str(clean_base),
+                "--current",
+                str(review_curr),
+                "--out",
+                str(tmp_path / "rev.json"),
+            ]
+        )
+        == MODELGATE_REVIEW_REQUIRED_EXIT_CODE
+    )
 
     # 3. Incomplete or unverifiable analysis -> 13
     incomplete_curr = _write_json(
         tmp_path / "incomplete_curr.json",
         _make_report(
             revision="rev-2",
-            findings=[{"rule": "MG-LOW", "severity": "low", "file": "a.py", "line": 1, "message": "ok"}],
+            findings=[
+                {"rule": "MG-LOW", "severity": "low", "file": "a.py", "line": 1, "message": "ok"}
+            ],
             scan_complete=False,
             unverified_reasons=["file_limit_reached"],
         ),
     )
-    assert cli_main(["modelgate-diff", "--baseline", str(clean_base), "--current", str(incomplete_curr), "--out", str(tmp_path / "inc.json")]) == MODELGATE_INCOMPLETE_EXIT_CODE
+    assert (
+        cli_main(
+            [
+                "modelgate-diff",
+                "--baseline",
+                str(clean_base),
+                "--current",
+                str(incomplete_curr),
+                "--out",
+                str(tmp_path / "inc.json"),
+            ]
+        )
+        == MODELGATE_INCOMPLETE_EXIT_CODE
+    )
 
     # Precedence: concrete new finding + incomplete coverage -> 12 (findings requiring review)
     both_curr = _write_json(
         tmp_path / "both_curr.json",
         _make_report(
             revision="rev-2",
-            findings=[{"rule": "MG-NEW", "severity": "critical", "file": "a.py", "line": 5, "message": "new"}],
+            findings=[
+                {
+                    "rule": "MG-NEW",
+                    "severity": "critical",
+                    "file": "a.py",
+                    "line": 5,
+                    "message": "new",
+                }
+            ],
             scan_complete=False,
             unverified_reasons=["file_limit_reached"],
         ),
     )
-    both_delta = diff_modelgate_snapshots(ingest_modelgate_snapshot(clean_base), ingest_modelgate_snapshot(both_curr))
+    both_delta = diff_modelgate_snapshots(
+        ingest_modelgate_snapshot(clean_base), ingest_modelgate_snapshot(both_curr)
+    )
     assert classify_modelgate_diff_exit_code(both_delta) == MODELGATE_REVIEW_REQUIRED_EXIT_CODE
 
     # 4a. Invalid input file -> 5 (EXIT_C_SCRM_ERROR)
     bad_json = tmp_path / "bad.json"
     bad_json.write_text("{not valid json", encoding="utf-8")
-    assert cli_main(["modelgate-diff", "--baseline", str(bad_json), "--current", str(clean_curr)]) == C_SCRM_ERROR_EXIT_CODE
+    assert (
+        cli_main(["modelgate-diff", "--baseline", str(bad_json), "--current", str(clean_curr)])
+        == C_SCRM_ERROR_EXIT_CODE
+    )
 
     # 4b. Invalid CLI usage -> argparse SystemExit(2)
     with pytest.raises(SystemExit) as exc_info:
@@ -499,8 +701,11 @@ def test_cli_exit_codes_all_five_categories(tmp_path: Path, monkeypatch: pytest.
     assert exc_info.value.code == 2
 
     # 5. Technical / internal error -> 1 (EXIT_INTERNAL_ERROR)
-    def _boom(*_args: object, **_kwargs: object) -> dict:
+    def _boom(*_args: object, **_kwargs: object) -> dict[str, Any]:
         raise RuntimeError("simulated internal failure")
 
     monkeypatch.setattr("aethelgard.cli.diff_modelgate_snapshots", _boom)
-    assert cli_main(["modelgate-diff", "--baseline", str(clean_base), "--current", str(clean_curr)]) == EXIT_INTERNAL_ERROR
+    assert (
+        cli_main(["modelgate-diff", "--baseline", str(clean_base), "--current", str(clean_curr)])
+        == EXIT_INTERNAL_ERROR
+    )
