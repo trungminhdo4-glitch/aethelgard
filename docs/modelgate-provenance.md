@@ -149,6 +149,24 @@ Default required families: `trust_config`, `auto_map_resolution`, `python_patter
 `model_card` (mention count by design) and `revision_pin` (only with `--pin`) are not required by
 default. Strict `satisfied: true` means the evidence is present; it is not a safety guarantee.
 
+Fail-closed rules (Phase 25):
+
+- If the report emits none of the required families (only unknown or informational ones such
+  as `model_card`), the state is `no_evidence` (reason `required_families_absent`). Unknown
+  families next to reported required ones are listed as informational and do not fail.
+- A family that claims `full` or `header_inspected` while `checked` differs from `in_scope` is
+  `invalid_report` (reason `invalid:rule_family_status_contradicts_counts:<family>`).
+- `weight_headers` is cross-checked against the per-artifact list: its `in_scope` must equal the
+  number of `.safetensors`/`.gguf`/`.onnx` artifacts, and a satisfying status needs every one of
+  them `full` or `header_inspected` (reason `invalid:rule_family_contradicts_artifacts:...`).
+- A family listed twice is `invalid_report`.
+- A `--require-coverage` value that names no reported family (typo, wrong case, empty) fails
+  with `no_evidence`.
+
+Duplicate finding identities (same rule, file and line) are compared with the most severe entry
+on each side, so the order of entries in a report cannot hide an escalation. The warning
+`duplicate_finding_identities_present` stays in the delta.
+
 ## 7. Limits
 
 Static, read-only pre-review. A valid schema does not prove that a scan ran or was untampered;

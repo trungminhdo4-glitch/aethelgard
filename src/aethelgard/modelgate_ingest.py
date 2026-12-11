@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -126,6 +126,23 @@ def _finding_identity(item: Mapping[str, Any]) -> str:
     path = str(item.get("file") or item.get("path") or "")
     line = str(int(item.get("line") or 0))
     return f"{rule_id}|{path}:{line}"
+
+
+def _findings_by_identity(findings: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Identity -> finding; with duplicate identities the most severe one wins.
+
+    A report may list one identity twice with different severities. Keeping the last or
+    first entry would make the result depend on order and could hide an escalation.
+    """
+    out: dict[str, Any] = {}
+    for f in findings:
+        key = f.get("identity", f["fingerprint"])
+        prev = out.get(key)
+        if prev is None or SEVERITY_RANK.get(f["severity"], 0) > SEVERITY_RANK.get(
+            prev["severity"], 0
+        ):
+            out[key] = f
+    return out
 
 
 def _location_key(item: Mapping[str, Any]) -> tuple[str, int, str]:
@@ -963,8 +980,8 @@ def diff_modelgate_snapshots(
         curr_scan_complete=curr_scan_complete,
     )
 
-    base_map = {f.get("identity", f["fingerprint"]): f for f in baseline.get("findings", [])}
-    curr_map = {f.get("identity", f["fingerprint"]): f for f in current.get("findings", [])}
+    base_map = _findings_by_identity(baseline.get("findings", []))
+    curr_map = _findings_by_identity(current.get("findings", []))
 
     unchanged: list[dict[str, Any]] = []
     escalated: list[dict[str, Any]] = []

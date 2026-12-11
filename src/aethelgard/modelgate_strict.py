@@ -65,6 +65,13 @@ _FAMILY_STATE: Final[dict[str, str]] = {
     "unknown": "no_evidence",
 }
 
+# A family may only claim these statuses when it checked every in-scope file.
+_ALL_CHECKED_STATUSES: Final[frozenset[str]] = frozenset({"full", "header_inspected"})
+
+# Extensions ModelGate counts in weight_headers (Safetensors, GGUF, ONNX); used to cross-check
+# the family against the per-artifact list.
+_WEIGHT_HEADER_EXTS: Final[tuple[str, ...]] = (".safetensors", ".gguf", ".onnx")
+
 STRICT_NOTE: Final[str] = (
     "satisfied=true means the required per-rule coverage evidence is present for the listed "
     "rule families; it is not a safety guarantee and says nothing about content that ModelGate "
@@ -83,8 +90,40 @@ def _is_count(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+def _weight_artifact_statuses(cov: Mapping[str, Any]) -> list[str] | None:
+    """Statuses of Safetensors/GGUF/ONNX artifacts, or None without a per-artifact list."""
+    arts = cov.get("artifacts")
+    if not isinstance(arts, list):
+        return None
+    return [
+        str(a.get("status"))
+        for a in arts
+        if isinstance(a, Mapping)
+        and isinstance(a.get("path"), str)
+        and a["path"].lower().endswith(_WEIGHT_HEADER_EXTS)
+    ]
+
+
+def _contradiction(name: str, fam: Mapping[str, Any], cov: Mapping[str, Any]) -> str | None:
+    """Why a family's status contradicts its own counters or the artifact list, if it does."""
+    status, in_scope, checked = fam.get("status"), fam["in_scope"], fam["checked"]
+    if status in _ALL_CHECKED_STATUSES and checked != in_scope:
+        return f"rule_family_status_contradicts_counts:{name}"
+    if name == "weight_headers":
+        statuses = _weight_artifact_statuses(cov)
+        if statuses is not None and (
+            len(statuses) != in_scope
+            or (
+                status in _ALL_CHECKED_STATUSES
+                and any(st not in _ALL_CHECKED_STATUSES for st in statuses)
+            )
+        ):
+            return f"rule_family_contradicts_artifacts:{name}"
+    return None
+
+
 def _raw_families(raw_report: Mapping[str, Any]) -> tuple[dict[str, dict[str, Any]], list[str]]:
-    """Family name -> {status, in_scope}; problems for malformed entries."""
+    """Family name -> {status, in_scope, contradiction}; problems for malformed entries."""
     analysis = raw_report.get("analysis")
     cov = analysis.get("scan_coverage") if isinstance(analysis, Mapping) else None
     fams_raw = cov.get("rule_families") if isinstance(cov, Mapping) else None
@@ -106,7 +145,11 @@ def _raw_families(raw_report: Mapping[str, Any]) -> tuple[dict[str, dict[str, An
             problems.append(f"rule_family_checked_exceeds_in_scope:{name}")
         if name in out:
             problems.append(f"rule_family_duplicate:{name}")
-        out[name] = {"status": fam.get("status"), "in_scope": fam["in_scope"]}
+        out[name] = {
+            "status": fam.get("status"),
+            "in_scope": fam["in_scope"],
+            "contradiction": _contradiction(name, fam, cov) if isinstance(cov, Mapping) else None,
+        }
     return out, problems
 
 
@@ -132,6 +175,10 @@ def _global_states(
     if not raw_fams:
         states.append("no_evidence")
         reasons.append("rule_families_absent")
+    elif not any(name in raw_fams for name in required):
+        # Only unknown or informational families: nothing vouches for a required rule.
+        states.append("no_evidence")
+        reasons.append("required_families_absent")
     # An explicit list is the contract: only its families count. The default set also
     # takes the scanner's own completeness flag into account.
     if not explicit and normalized_coverage.get("complete") is not True:
@@ -166,7 +213,13 @@ def _family_states(
                 reasons.append(f"required_family_missing:{name}")
             continue
         status = str(fam["status"])
-        if status == "not_checked" and fam["in_scope"] == 0:
+        contradiction = fam.get("contradiction")
+        if contradiction:
+            # Claims more coverage than its counters or artifacts show.
+            state = "invalid_report"
+            if is_required:
+                reasons.append(f"invalid:{contradiction}")
+        elif status == "not_checked" and fam["in_scope"] == 0:
             state = "not_applicable"
         else:
             state = _FAMILY_STATE.get(status, "invalid_report")
