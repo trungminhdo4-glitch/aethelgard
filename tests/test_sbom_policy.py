@@ -463,3 +463,28 @@ def test_large_sbom_diff_and_policy_scaling_2000_components() -> None:
     elapsed_ms = (time.perf_counter() - t0) * 1000
     assert res["decision"] == "allow"
     assert elapsed_ms < 5000.0, f"expected 2000-component diff+policy < 5s, got {elapsed_ms:.1f}ms"
+
+
+def test_qa_regression_percent_encoded_purl_and_with_license_conflict() -> None:
+    # QA Finding 1: percent-encoded PURL segments must not bypass denied_purls
+    assert canonicalize_purl("pkg:npm/%65vil/pkg@1.0.0") == "pkg:npm/evil/pkg@1.0.0"
+    base = _inv("base", [])
+    curr = _inv(
+        "curr",
+        [_comp("c1", "pkg", "1.0.0", "pkg:npm/%65vil/pkg@1.0.0", ["MIT"])],
+    )
+    diff = compare_sbom_inventories(base, curr)
+    res = evaluate_sbom_diff_policy(diff, SbomDiffPolicy(denied_purls=("pkg:npm/evil",)))
+    assert res["decision"] == "deny"
+    violations = cast(list[dict[str, str]], res["violations"])
+    assert any(v["rule_id"] == "SBOM-POL-003" for v in violations)
+
+    # QA Finding 2: allowed WITH-exception license contradicted by denied base license
+    with pytest.raises(SbomError, match="contradicted by denied base license"):
+        evaluate_sbom_diff_policy(
+            diff,
+            SbomDiffPolicy(
+                denied_licenses=("GPL-2.0-only",),
+                allowed_licenses=("GPL-2.0-only WITH Classpath-exception-2.0",),
+            ),
+        )

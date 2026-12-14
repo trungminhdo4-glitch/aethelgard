@@ -15,6 +15,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, cast
+from urllib.parse import unquote
 
 from aethelgard import __version__
 from aethelgard.sbom import SbomError
@@ -329,7 +330,7 @@ def _normalize_purl_segments(
     normalized: list[str] = []
     last_idx = len(segments) - 1
     for idx, seg in enumerate(segments):
-        decoded = seg.replace("%40", "@").replace("%40".lower(), "@")
+        decoded = unquote(seg)
         if case_insensitive:
             decoded = decoded.lower()
         if purl_type == "pypi" and idx == last_idx and not trailing_slash:
@@ -480,6 +481,14 @@ def validate_policy_conflicts(policy: SbomDiffPolicy) -> None:
                 f"policy conflict: license '{lic}' appears in both "
                 "$.allowed_licenses and $.denied_licenses"
             )
+        parsed = parse_spdx_expression(lic)
+        if isinstance(parsed, SpdxLicense) and parsed.exception_id is not None:
+            base_fold = parsed.license_id.casefold()
+            if base_fold in denied_lic_map:
+                raise SbomError(
+                    f"policy conflict: allowed license '{lic}' is contradicted by "
+                    f"denied base license '{denied_lic_map[base_fold]}' in $.denied_licenses"
+                )
 
     denied_purl_canon = {canonicalize_purl(p): p for p in policy.denied_purls}
     for allowed in policy.allowed_purls:
