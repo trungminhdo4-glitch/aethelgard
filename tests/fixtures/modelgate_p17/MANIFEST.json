@@ -1,0 +1,22 @@
+{
+  "files": {
+    "rev-a.cdx.json": "60ae1cc86b0de6e03050a50fab1d4d7150ab1a67647ca4feb289aa1df514cfd5",
+    "rev-a.json": "6f7b37da31d3b099a0357a95468e5465868dba6b1746e0173e5df6dac1e9e677",
+    "rev-a.rescan.json": "285ee7e1191841d1e1a5d634ea18160e83de5f2ae3d7040032a136543bc38d64",
+    "rev-a.sarif": "711c846c874637b709f04c60059a823a977bce4eac60c4f54f76e1118503a89e",
+    "rev-b.cdx.json": "45f50632362dddc2bcac6bcb1de9ba273c90663b888ba616da7af53fada134e0",
+    "rev-b.json": "f84366d09113c073054a29b715d87f017fff6351dc5c7efcaf583b42544d38fa",
+    "rev-b.sarif": "cdaab57c6aa0b5ece140b0e23cb542ea0e49ee3b802da8dd51ffbb4aa409b5a4",
+    "rules.json": "32cf6114ecf51698695fcedfebc51d8898a9b86b50e604ab723c14f6b92a09cf"
+  },
+  "generated_by": "examples/modelgate-ab-demo/run_demo.py (local fixture server, 127.0.0.1, GET only)",
+  "note": "rev-a.rescan.json is a second scan of rev-a: same analysis, different generated_at.",
+  "producer": "modelgate",
+  "producer_branch": "agent/claude/phase17-modelgate-rc",
+  "producer_commit_sha": "1fa55cf9b2b875773f4d23816df2c54162b50eea",
+  "repo_id": "demo/model",
+  "revisions": {
+    "rev-a": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "rev-b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+}

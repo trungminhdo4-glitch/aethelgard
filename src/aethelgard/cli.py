@@ -39,7 +39,10 @@ from aethelgard.document_ingest import DocumentIngestError, run_document_ingest
 from aethelgard.errors import (
     EXIT_C_SCRM_ERROR,
     EXIT_DELIVERY_PROFILE_ERROR,
+    EXIT_INTERNAL_ERROR,
     EXIT_ML_ERROR,
+    EXIT_MODELGATE_INCOMPLETE,
+    EXIT_MODELGATE_REVIEW_REQUIRED,
     EXIT_PILOT_PRODUCT_ERROR,
     EXIT_PREFLIGHT_BLOCKED,
     EXIT_REVIEW_APPLY_ERROR,
@@ -72,6 +75,19 @@ from aethelgard.ml_baselines.model_registry import write_json as write_ml_json
 from aethelgard.ml_baselines.severity import SeverityError, rank_findings
 from aethelgard.ml_baselines.simhash import SimHashError, detect_near_duplicates
 from aethelgard.ml_baselines.weak_labels import write_weak_labels_jsonl
+from aethelgard.modelgate_ingest import (
+    ModelGateIngestError,
+    classify_modelgate_diff_exit_code,
+    delta_canonical_sha256,
+    diff_modelgate_snapshots,
+    ingest_modelgate_snapshot,
+    load_modelgate_report,
+    load_rule_catalog,
+    render_delta_management_summary,
+    render_delta_markdown,
+    render_delta_sarif,
+)
+from aethelgard.modelgate_strict import evaluate_strict_coverage
 from aethelgard.pii_classification import (
     PiiClassificationError,
     guard_shareable_text,
@@ -126,6 +142,8 @@ C_SCRM_ERROR_EXIT_CODE: Final[int] = EXIT_C_SCRM_ERROR
 ML_ERROR_EXIT_CODE: Final[int] = EXIT_ML_ERROR
 DELIVERY_PROFILE_ERROR_EXIT_CODE: Final[int] = EXIT_DELIVERY_PROFILE_ERROR
 PILOT_PRODUCT_ERROR_EXIT_CODE: Final[int] = EXIT_PILOT_PRODUCT_ERROR
+MODELGATE_REVIEW_REQUIRED_EXIT_CODE: Final[int] = EXIT_MODELGATE_REVIEW_REQUIRED
+MODELGATE_INCOMPLETE_EXIT_CODE: Final[int] = EXIT_MODELGATE_INCOMPLETE
 DATAGATE_MAX_TEXT_BYTES: Final[int] = 1_000_000
 MAX_BENCHMARK_ID_CHARS: Final[int] = 64
 DEMO_PILOT_SUMMARY_NAME: Final[str] = "demo_pilot_summary.json"
@@ -701,6 +719,95 @@ def build_parser() -> argparse.ArgumentParser:
         help="Exit with code 1 when gate_status is gate_failed.",
     )
 
+    mg_diff_parser = subparsers.add_parser(
+        "modelgate-diff",
+        help="Compare two ModelGate JSON/SARIF reports (and optional CycloneDX 1.6 SBOMs) offline.",
+    )
+    mg_diff_parser.add_argument(
+        "--baseline",
+        required=True,
+        type=Path,
+        help="Baseline ModelGate JSON or SARIF report.",
+    )
+    mg_diff_parser.add_argument(
+        "--current",
+        required=True,
+        type=Path,
+        help="Current ModelGate JSON or SARIF report.",
+    )
+    mg_diff_parser.add_argument(
+        "--baseline-sbom",
+        type=Path,
+        default=None,
+        help="Optional baseline CycloneDX 1.6 SBOM.",
+    )
+    mg_diff_parser.add_argument(
+        "--current-sbom",
+        type=Path,
+        default=None,
+        help="Optional current CycloneDX 1.6 SBOM.",
+    )
+    mg_diff_parser.add_argument(
+        "--format",
+        choices=("json", "markdown", "sarif", "summary"),
+        default="json",
+        help=(
+            "Output format: json (machine-readable), markdown (human pre-review), "
+            "sarif (SARIF 2.1.0 with baselineState), or summary (executive management summary)."
+        ),
+    )
+    mg_diff_parser.add_argument(
+        "--management-summary",
+        type=Path,
+        default=None,
+        help="Optional path to also write the one-page Markdown management summary.",
+    )
+    mg_diff_parser.add_argument(
+        "--baseline-rules",
+        type=Path,
+        default=None,
+        help="Optional `modelgate rules --format json` output of the baseline scanner version.",
+    )
+    mg_diff_parser.add_argument(
+        "--current-rules",
+        type=Path,
+        default=None,
+        help="Optional `modelgate rules --format json` output of the current scanner version.",
+    )
+    mg_diff_parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Optional output file (defaults to stdout).",
+    )
+    mg_diff_parser.add_argument(
+        "--strict-coverage",
+        action="store_true",
+        help=(
+            "Opt-in: exit 13 when the current report lacks the required per-rule coverage "
+            "evidence (unsupported risk formats, partial, missing or invalid coverage). "
+            "Default behaviour is unchanged. Exit 0 is never a safety guarantee."
+        ),
+    )
+    mg_diff_parser.add_argument(
+        "--require-coverage",
+        action="append",
+        default=None,
+        metavar="FAMILY",
+        help=(
+            "ModelGate rule family that must have coverage evidence (repeatable; implies "
+            "--strict-coverage and replaces the default family set)."
+        ),
+    )
+    mg_diff_parser.add_argument(
+        "--allow-repo-mismatch",
+        action="store_true",
+        help=(
+            "Allow comparing reports from different model repositories "
+            "(emits warning instead of failing)."
+        ),
+    )
+
     public_data_parser = subparsers.add_parser(
         "public-data",
         help="Validate committed public reference fixtures without network access.",
@@ -1136,6 +1243,7 @@ def main(argv: list[str] | None = None) -> int:
         "evidence",
         "trust-bundle",
         "sbom",
+        "modelgate-diff",
         "public-data",
         "benchmark",
         "datagate",
@@ -1162,6 +1270,7 @@ def _run_local_workflow(args: argparse.Namespace) -> int:
         "evidence": _run_evidence,
         "trust-bundle": _run_trust_bundle,
         "sbom": _run_sbom,
+        "modelgate-diff": _run_modelgate_diff,
         "public-data": _run_public_data,
         "benchmark": _run_benchmark,
         "datagate": _run_datagate,
@@ -1177,6 +1286,59 @@ def _run_local_workflow(args: argparse.Namespace) -> int:
     if handler is not None:
         return handler(args)
     raise ReviewApplyError("unknown local workflow command: %s" % args.command)
+
+
+def _run_modelgate_diff(args: argparse.Namespace) -> int:
+    try:
+        baseline = ingest_modelgate_snapshot(args.baseline, args.baseline_sbom)
+        current = ingest_modelgate_snapshot(args.current, args.current_sbom)
+        delta = diff_modelgate_snapshots(
+            baseline,
+            current,
+            allow_repo_mismatch=bool(args.allow_repo_mismatch),
+            baseline_rules=load_rule_catalog(args.baseline_rules) if args.baseline_rules else None,
+            current_rules=load_rule_catalog(args.current_rules) if args.current_rules else None,
+        )
+        required = cast(list[str] | None, getattr(args, "require_coverage", None))
+        if bool(getattr(args, "strict_coverage", False)) or required:
+            delta["strict_coverage"] = evaluate_strict_coverage(
+                load_modelgate_report(args.current),
+                delta.get("current_scan_coverage") or {},
+                required,
+            )
+            delta["canonical_sha256"] = delta_canonical_sha256(delta)
+    except (ModelGateIngestError, SbomError) as exc:
+        print(f"modelgate-diff error: {exc}", file=sys.stderr)
+        return EXIT_C_SCRM_ERROR
+    except Exception as exc:
+        print(f"modelgate-diff internal error: {exc}", file=sys.stderr)
+        return EXIT_INTERNAL_ERROR
+
+    try:
+        if args.format == "markdown":
+            rendered = render_delta_markdown(delta)
+        elif args.format == "sarif":
+            rendered = render_delta_sarif(delta)
+        elif args.format == "summary":
+            rendered = render_delta_management_summary(delta)
+        else:
+            rendered = json.dumps(delta, indent=2, sort_keys=True) + "\n"
+        out_path = cast(Path | None, args.out)
+        if out_path is not None:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(rendered, encoding="utf-8")
+        else:
+            sys.stdout.write(rendered)
+
+        summary_path = cast(Path | None, getattr(args, "management_summary", None))
+        if summary_path is not None:
+            summary_path.parent.mkdir(parents=True, exist_ok=True)
+            summary_path.write_text(render_delta_management_summary(delta), encoding="utf-8")
+    except Exception as exc:
+        print(f"modelgate-diff output error: {exc}", file=sys.stderr)
+        return EXIT_INTERNAL_ERROR
+
+    return classify_modelgate_diff_exit_code(delta)
 
 
 def _run_pilot(args: argparse.Namespace) -> int:

@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "modelgate",
+          "informationUri": "https://github.com/trungminhdo4-glitch/modelgate",
+          "version": "0.2.0-p15+0a48525b5a08",
+          "rules": [
+            {
+              "id": "MG-CMD-002",
+              "name": "Shell_command_execution_via_subprocess",
+              "shortDescription": {
+                "text": "Shell command execution via subprocess"
+              },
+              "help": {
+                "text": "Remove subprocess calls from model code, or vendor and review the file before enabling trust_remote_code."
+              },
+              "helpUri": "https://cwe.mitre.org/data/definitions/78.html"
+            },
+            {
+              "id": "MG-MISS-001",
+              "name": "auto_map_target_not_present_in_repository",
+              "shortDescription": {
+                "text": "auto_map target not present in repository"
+              },
+              "help": {
+                "text": "Loading would fail or fetch unexpected content; inspect the repository before use."
+              }
+            },
+            {
+              "id": "MG-TRUST-001",
+              "name": "config_json_sets_trust_remote_code",
+              "shortDescription": {
+                "text": "config.json sets trust_remote_code"
+              },
+              "help": {
+                "text": "Only proceed after reviewing every referenced Python file, or pin and vendor them."
+              },
+              "helpUri": "https://huggingface.co/docs/hub/trust-remote-code"
+            },
+            {
+              "id": "MG-TRUST-002",
+              "name": "auto_map_exposes_remote_code_extension_points",
+              "shortDescription": {
+                "text": "auto_map exposes remote code extension points"
+              },
+              "help": {
+                "text": "Review the referenced files (ModelGate does this statically) before loading with trust_remote_code."
+              },
+              "helpUri": "https://huggingface.co/docs/hub/trust-remote-code"
+            },
+            {
+              "id": "MG-TRUST-003",
+              "name": "Model_card_documents_trust_remote_code_usage",
+              "shortDescription": {
+                "text": "Model card documents trust_remote_code usage"
+              },
+              "help": {
+                "text": "Treat the card's usage snippet as an instruction to run third-party code; review first."
+              },
+              "helpUri": "https://huggingface.co/docs/hub/trust-remote-code"
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "MG-CMD-002",
+          "level": "error",
+          "message": {
+            "text": "Shell command execution via subprocess: Shell command execution via subprocess: 1 occurrence(s) in this file. (CRITICAL)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modeling.py"
+                },
+                "region": {
+                  "startLine": 4
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "modelgate/v1": "55ac1b0e98639902"
+          }
+        },
+        {
+          "ruleId": "MG-MISS-001",
+          "level": "warning",
+          "message": {
+            "text": "auto_map target not present in repository: auto_map references \"missing_cfg.py\" but the file is not in the repository tree. (MEDIUM)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "missing_cfg.py"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "modelgate/v1": "29efd89260d2763b"
+          }
+        },
+        {
+          "ruleId": "MG-TRUST-001",
+          "level": "warning",
+          "message": {
+            "text": "config.json sets trust_remote_code: The repository configuration enables trust_remote_code, which opts into importing repository Python code. (MEDIUM)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "config.json"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "modelgate/v1": "9125fb7c6496bcd0"
+          }
+        },
+        {
+          "ruleId": "MG-TRUST-002",
+          "level": "warning",
+          "message": {
+            "text": "auto_map exposes remote code extension points: auto_map defines 2 entry point(s): AutoConfig -\u003e missing_cfg.DemoConfig, AutoModel -\u003e modeling.DemoModel (MEDIUM)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "config.json"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "modelgate/v1": "a9a6878f173056e1"
+          }
+        },
+        {
+          "ruleId": "MG-TRUST-003",
+          "level": "note",
+          "message": {
+            "text": "Model card documents trust_remote_code usage: README mentions trust_remote_code=true 1 time(s). (LOW)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "README.md"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "modelgate/v1": "52e4c2a1cd886a64"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "properties": {
+            "exitCode": "1",
+            "failOn": "high",
+            "mode": "static-read-only",
+            "repository": "https://huggingface.co/org/demo-model",
+            "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        }
+      ]
+    }
+  ]
+}
