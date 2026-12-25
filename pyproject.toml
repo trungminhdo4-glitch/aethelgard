@@ -33,7 +33,7 @@ aethelgard = "aethelgard.cli:main"
 dev = [
   "pytest>=9.2.0",
   "pytest-cov>=7.1.0",
-  "mypy>=2.4.1",
+  "mypy>=2.5.0",
   "ruff>=0.17.8",
 ]
 pdf = [
@@ -42,7 +42,7 @@ pdf = [
 all = [
   "pytest>=9.2.0",
   "pytest-cov>=7.1.0",
-  "mypy>=2.4.1",
+  "mypy>=2.5.0",
   "ruff>=0.17.8",
   "pypdf==7.4.0",
 ]
