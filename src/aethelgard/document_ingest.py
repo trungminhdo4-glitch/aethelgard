@@ -27,6 +27,7 @@ EVIDENCE_MAP_NAME: Final[str] = "evidence_map.json"
 
 MAX_INGEST_FILE_BYTES: Final[int] = 50_000_000
 MAX_TEXT_CHARS: Final[int] = 1_000_000
+MAX_XLSX_TOTAL_XML_BYTES: Final[int] = 10 * MAX_TEXT_CHARS
 MAX_JSON_SCALARS: Final[int] = 500
 MAX_CSV_ROWS: Final[int] = 300
 MAX_CSV_CELLS: Final[int] = 20
@@ -414,17 +415,38 @@ def parse_json_csv_if_applicable(path: Path | str) -> str:
     raise DocumentIngestError("file is not CSV or JSON: %s" % source)
 
 
+def _read_zip_member_bounded(
+    archive: zipfile.ZipFile,
+    member_name: str,
+    *,
+    max_bytes: int,
+    limit_error: str,
+) -> bytes:
+    """Read one ZIP member with pre-check and bounded stream read to prevent ZIP bombs."""
+    info = archive.getinfo(member_name)
+    if info.file_size > max_bytes:
+        raise DocumentIngestError(limit_error)
+    with archive.open(info, "r") as stream:
+        data = stream.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise DocumentIngestError(limit_error)
+    return data
+
+
 def parse_docx_document(path: Path | str) -> str:
     """Extract DOCX body text with stdlib ZIP/XML parsing."""
     source = Path(path)
     _guard_readable_non_secret_file(source)
     try:
         with zipfile.ZipFile(source) as docx:
-            xml_bytes = docx.read("word/document.xml")
+            xml_bytes = _read_zip_member_bounded(
+                docx,
+                "word/document.xml",
+                max_bytes=MAX_TEXT_CHARS,
+                limit_error="docx document.xml exceeds text size limit",
+            )
     except (KeyError, OSError, zipfile.BadZipFile) as exc:
         raise DocumentIngestError("could not parse docx document: %s" % source.name) from exc
-    if len(xml_bytes) > MAX_TEXT_CHARS:
-        raise DocumentIngestError("docx document.xml exceeds text size limit")
     try:
         root = ElementTree.fromstring(xml_bytes)
     except ElementTree.ParseError as exc:
@@ -480,9 +502,12 @@ def _read_xlsx_shared_strings(workbook: zipfile.ZipFile) -> list[str]:
     """Return the workbook's shared-string table, empty when the part is absent."""
     if _XLSX_SHARED_STRINGS_PATH not in workbook.namelist():
         return []
-    xml_bytes = workbook.read(_XLSX_SHARED_STRINGS_PATH)
-    if len(xml_bytes) > MAX_TEXT_CHARS:
-        raise DocumentIngestError("xlsx sharedStrings.xml exceeds text size limit")
+    xml_bytes = _read_zip_member_bounded(
+        workbook,
+        _XLSX_SHARED_STRINGS_PATH,
+        max_bytes=MAX_TEXT_CHARS,
+        limit_error="xlsx sharedStrings.xml exceeds text size limit",
+    )
     root = ElementTree.fromstring(xml_bytes)
     return [_xlsx_text_runs(item) for item in root if item.tag.endswith("}si")]
 
@@ -499,10 +524,17 @@ def _read_xlsx_cell_values(
     )
     values: list[str] = []
     total_chars = 0
+    total_xml_bytes = 0
     for worksheet_name in worksheet_names:
-        xml_bytes = workbook.read(worksheet_name)
-        if len(xml_bytes) > MAX_TEXT_CHARS:
-            raise DocumentIngestError("xlsx worksheet exceeds text size limit")
+        xml_bytes = _read_zip_member_bounded(
+            workbook,
+            worksheet_name,
+            max_bytes=MAX_TEXT_CHARS,
+            limit_error="xlsx worksheet exceeds text size limit",
+        )
+        total_xml_bytes += len(xml_bytes)
+        if total_xml_bytes > MAX_XLSX_TOTAL_XML_BYTES:
+            raise DocumentIngestError("xlsx workbook XML exceeds total size limit")
         root = ElementTree.fromstring(xml_bytes)
         for cell in root.iter():
             if not cell.tag.endswith("}c"):
@@ -1035,6 +1067,7 @@ def _score_chunk(text: str, matches: Mapping[str, Sequence[str]]) -> dict[str, o
 
 
 def _parse_csv_document(path: Path) -> tuple[str, bool]:
+    _guard_readable_non_secret_file(path)
     rows: list[str] = []
     truncated = False
     with path.open(encoding="utf-8", newline="") as csv_file:
@@ -1042,7 +1075,7 @@ def _parse_csv_document(path: Path) -> tuple[str, bool]:
         for row_index, row in enumerate(reader, start=1):
             if row_index > MAX_CSV_ROWS:
                 truncated = True
-                continue
+                break
             if len(row) > MAX_CSV_CELLS:
                 truncated = True
             bounded_cells = [
