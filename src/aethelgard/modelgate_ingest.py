@@ -26,6 +26,7 @@ from aethelgard.redaction_preflight import has_sensitive_markers, mask_sensitive
 from aethelgard.sbom import (
     FORBIDDEN_SBOM_EXPORT_MARKERS,
     MAX_COMPONENTS,
+    SbomError,
     build_sbom_findings_report,
     build_sbom_inventory,
     read_bounded_sbom_json,
@@ -672,6 +673,8 @@ def _extract_cdx_subject_component(raw: Mapping[str, Any]) -> dict[str, Any] | N
 def _classify_cdx_components(
     raw_components: Any,
     subject_component: Mapping[str, Any] | None,
+    *,
+    max_depth: int = 32,
 ) -> tuple[dict[str, dict[str, str]], set[tuple[str, str, str]], dict[str, int]]:
     """Classify CycloneDX components by type and build a ``bom-ref`` lookup table."""
     ref_index: dict[str, dict[str, str]] = {}
@@ -686,9 +689,11 @@ def _classify_cdx_components(
             "role": str(subject_component.get("repo_type") or "subject"),
         }
 
-    def _walk(items: Any) -> None:
+    def _walk(items: Any, depth: int = 1) -> None:
         if not isinstance(items, Sequence) or isinstance(items, (str, bytes, bytearray)):
             return
+        if depth > max_depth:
+            raise SbomError("CycloneDX component nesting depth exceeds maximum")
         for item in items:
             if not isinstance(item, Mapping):
                 continue
@@ -714,9 +719,9 @@ def _classify_cdx_components(
                     "role": role,
                 }
             if "components" in item:
-                _walk(item.get("components"))
+                _walk(item.get("components"), depth + 1)
 
-    _walk(raw_components)
+    _walk(raw_components, depth=1)
     return ref_index, file_identities, counts
 
 

@@ -17,6 +17,7 @@ from aethelgard.document_ingest import (
     scan_input_dir,
 )
 from aethelgard.modelgate_ingest import (
+    _classify_cdx_components,
     diff_modelgate_snapshots,
     ingest_modelgate_cyclonedx,
     ingest_modelgate_snapshot,
@@ -363,3 +364,25 @@ def test_modelgate_cyclonedx_16_mixed_components_and_subject_mismatch_warning(
     snap = ingest_modelgate_snapshot(report_path, sbom_path=synthetic_cdx)
     assert "sbom_subject_repo_mismatch" in snap["sbom"]["consistency_notes"]
     assert "sbom_subject_revision_mismatch" in snap["sbom"]["consistency_notes"]
+
+
+def test_classify_cdx_components_rejects_excessive_nesting_depth(tmp_path: Path) -> None:
+    """Deeply nested CycloneDX components[] must fail with SbomError, never RecursionError."""
+    nested: dict[str, Any] = {"name": "leaf", "type": "file", "version": "1.0.0"}
+    for idx in range(40):
+        nested = {
+            "name": f"layer-{idx}",
+            "type": "library",
+            "version": "1.0.0",
+            "components": [nested],
+        }
+
+    with pytest.raises(SbomError, match="nesting depth exceeds maximum"):
+        _classify_cdx_components([nested], None)
+
+    deep_cdx = _write_json(
+        tmp_path / "deep.cdx.json",
+        {"bomFormat": "CycloneDX", "specVersion": "1.6", "components": [nested]},
+    )
+    with pytest.raises(SbomError, match="nesting depth exceeds maximum"):
+        ingest_modelgate_cyclonedx(deep_cdx)
