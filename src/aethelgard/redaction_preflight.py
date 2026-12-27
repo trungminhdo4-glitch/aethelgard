@@ -144,9 +144,46 @@ def run_redaction_preflight(
 
     findings: list[PreflightFinding] = []
     files_scanned = 0
+    try:
+        resolved_root = root.resolve(strict=True)
+    except OSError:
+        finding = _finding(str(root), "unsupported", "high", None, "input path cannot be resolved")
+        return _report([finding], 0, fail_on_sensitive, [])
+
+    symlink_escape_msg = (
+        "[symlink-escape:redacted] symlink target escapes input root; skipped without reading"
+    )
+    if root.is_dir():
+        for escaped_path in _iter_symlink_escapes(root, resolved_root):
+            findings.append(
+                _finding(
+                    _safe_relative(escaped_path, root),
+                    "secret",
+                    "high",
+                    None,
+                    symlink_escape_msg,
+                )
+            )
+
     for file_path in _iter_input_files(root):
         relative_file = _safe_relative(file_path, root)
-        if _is_forbidden_secret_path(file_path):
+        resolved_path = (
+            _resolve_if_contained(file_path, resolved_root)
+            if root.is_dir()
+            else _safe_resolve(file_path)
+        )
+        if resolved_path is None:
+            findings.append(
+                _finding(
+                    relative_file,
+                    "secret",
+                    "high",
+                    None,
+                    symlink_escape_msg,
+                )
+            )
+            continue
+        if _is_forbidden_secret_path(file_path) or _is_forbidden_secret_path(resolved_path):
             findings.append(
                 _finding(
                     relative_file,
@@ -158,17 +195,21 @@ def run_redaction_preflight(
             )
             continue
         suffix = file_path.suffix.lower()
-        if suffix in FORBIDDEN_INPUT_SUFFIXES:
+        resolved_suffix = resolved_path.suffix.lower()
+        if suffix in FORBIDDEN_INPUT_SUFFIXES or resolved_suffix in FORBIDDEN_INPUT_SUFFIXES:
+            blocked_suffix = (
+                resolved_suffix if resolved_suffix in FORBIDDEN_INPUT_SUFFIXES else suffix
+            )
             findings.append(
                 _forbidden_binary(
                     relative_file,
                     "[forbidden-input:%s] database/archive/key material is not an allowed input"
-                    % (suffix.lstrip(".") or "binary"),
+                    % (blocked_suffix.lstrip(".") or "binary"),
                 )
             )
             continue
-        if suffix not in TEXT_SUFFIXES:
-            if _file_size(file_path) > MAX_INPUT_FILE_BYTES:
+        if suffix not in TEXT_SUFFIXES or resolved_suffix not in TEXT_SUFFIXES:
+            if _file_size(resolved_path) > MAX_INPUT_FILE_BYTES:
                 findings.append(
                     _forbidden_binary(
                         relative_file,
@@ -179,7 +220,7 @@ def run_redaction_preflight(
                 findings.append(_unsupported(relative_file, "unsupported or non-text file skipped"))
             continue
 
-        file_findings, scanned = _scan_text_file(file_path, relative_file)
+        file_findings, scanned = _scan_text_file(resolved_path, relative_file)
         files_scanned += int(scanned)
         findings.extend(file_findings)
     return _report(findings, files_scanned, fail_on_sensitive, [])
@@ -268,20 +309,57 @@ def render_preflight_markdown(report: Mapping[str, object]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _safe_resolve(path: Path) -> Path | None:
+    try:
+        return path.resolve(strict=True)
+    except OSError:
+        return None
+
+
+def _resolve_if_contained(candidate: Path, resolved_root: Path) -> Path | None:
+    resolved = _safe_resolve(candidate)
+    if resolved is None:
+        return None
+    try:
+        resolved.relative_to(resolved_root)
+    except ValueError:
+        return None
+    return resolved
+
+
+def _iter_symlink_escapes(root: Path, resolved_root: Path) -> Iterator[Path]:
+    for candidate in sorted(root.rglob("*")):
+        rel_parts = candidate.relative_to(root).parts
+        if any(part in EXCLUDED_DIR_NAMES for part in rel_parts):
+            continue
+        if candidate.is_symlink() and _resolve_if_contained(candidate, resolved_root) is None:
+            yield candidate
+
+
 def _iter_input_files(root: Path) -> Iterator[Path]:
     if root.is_file():
         yield root
         return
+    resolved_root = _safe_resolve(root)
+    if resolved_root is None:
+        return
     for candidate in sorted(root.rglob("*")):
-        if candidate.is_file() and not any(part in EXCLUDED_DIR_NAMES for part in candidate.parts):
+        rel_parts = candidate.relative_to(root).parts
+        if any(part in EXCLUDED_DIR_NAMES for part in rel_parts):
+            continue
+        resolved_candidate = _resolve_if_contained(candidate, resolved_root)
+        if resolved_candidate is not None and resolved_candidate.is_file():
             yield candidate
 
 
 def _is_forbidden_secret_path(path: Path) -> bool:
-    lowered = path.name.lower()
-    return lowered == ".env" or lowered.startswith(".env.") or any(
-        marker in lowered for marker in SECRET_FILENAME_MARKERS
-    )
+    for part in path.parts:
+        lowered = part.lower()
+        if lowered == ".env" or lowered.startswith(".env."):
+            return True
+        if any(marker in lowered for marker in SECRET_FILENAME_MARKERS):
+            return True
+    return False
 
 
 def _scan_text_file(file_path: Path, relative_file: str) -> tuple[list[PreflightFinding], bool]:

@@ -297,6 +297,32 @@ conservative status values, evidence indexes, questionnaire summaries, supplier-
 summaries, and a disclaimer. They do not export raw snippets, citations, draft answers,
 logs, cookies, private local paths, or compliance confirmations.
 
+## Reproducible SME End-to-End Workflow (Before -> Remediation Verification)
+
+Run the self-contained offline SME workflow using synthetic data
+(`EVIDENCE IMPORT -> VALIDATION -> ANALYSIS -> FINDINGS -> REPORT -> REMEDIATION VERIFICATION`):
+
+```powershell
+python scripts/demo_sme_e2e_workflow.py --out reports/sme-e2e-demo
+```
+
+This script stages synthetic baseline and remediated documents plus CycloneDX 1.5 SBOMs
+and executes the real CLI commands end to end:
+
+1. **Evidence Import & Validation:** `pilot-run`, `document-ingest`, and `sbom ingest`
+2. **Analysis & Findings:** `sbom findings` (4 baseline SBOM metadata gaps) and baseline `release-review run`
+3. **Baseline Report:** `release_review_packet.json` / `.md`, `supplier_risk.md`, and `trust-bundle/manifest.json`
+4. **Remediation Verification:**
+   - `sbom diff --base <before> --current <after> --fail-on-new-gaps --fail-on-removed-license --fail-on-checksum-change`
+     (verifies `resolved_gap_count: 4`, `new_gap_count: 0`, `total_delta: -4`)
+   - `triage-diff --base <before> --current <after> --fail-on-regression`
+     (verifies control coverage improvements with zero regressions)
+   - `release-review run --base-sbom <before> --current-sbom <after> --fail-on-gate`
+     (produces the updated metadata-only trust bundle and verified delta packet)
+
+All inputs are synthetic and local; outputs are review aids and not legal advice,
+audits, or compliance certifications.
+
 ## Offline SBOM Commands
 
 ```powershell

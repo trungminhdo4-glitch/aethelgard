@@ -22,6 +22,7 @@ from aethelgard.sbom import (
     SbomError,
     SbomFindingType,
     build_sbom_inventory,
+    read_bounded_sbom_json,
     sanitize_sbom_field,
 )
 
@@ -37,17 +38,7 @@ SBOM_DIFF_DISCLAIMER: Final[str] = (
 def load_sbom_inventory(path: Path | str) -> dict[str, object]:
     """Load an AethelGard SBOM inventory JSON or parse a raw CycloneDX JSON file."""
     source_path = Path(path)
-    try:
-        raw_payload = json.loads(source_path.read_text(encoding="utf-8"))
-    except OSError as exc:
-        raise SbomError("could not read SBOM: %s" % (source_path.name or "SBOM")) from exc
-    except json.JSONDecodeError as exc:
-        raise SbomError("invalid SBOM JSON: %s" % (source_path.name or "SBOM")) from exc
-
-    if not isinstance(raw_payload, Mapping):
-        raise SbomError("SBOM must contain a JSON object")
-
-    payload = cast(Mapping[str, object], raw_payload)
+    payload = read_bounded_sbom_json(source_path, label="SBOM")
     if payload.get("inventory_type") == SBOM_INVENTORY_TYPE:
         return _normalize_inventory_payload(payload, source_path.name)
     return build_sbom_inventory(source_path)

@@ -63,15 +63,19 @@ def _minimal_modelgate_report(revision: str) -> dict[str, Any]:
 
 
 def test_modelgate_snapshot_preserves_cyclonedx_metadata_gaps() -> None:
-    """ModelGate SBOM summary must not drop tuple-typed findings from build_sbom_findings_report."""
+    """ModelGate SBOM summary suppresses file-artifact purl/license noise while keeping fidelity."""
     snapshot = ingest_modelgate_snapshot(
         GOLDEN_DIR / "baseline_rev_a.json",
         sbom_path=GOLDEN_DIR / "baseline_rev_a.cdx.json",
     )
     sbom_summary = cast(dict[str, Any], snapshot["sbom"])
     assert sbom_summary["component_count"] == 3
-    assert sbom_summary["metadata_gap_count"] == 6
-    assert sbom_summary["metadata_gap_types"] == ["missing_license", "unknown_package_id"]
+    assert sbom_summary["component_classification"] == {"file": 3, "model": 0, "package": 0}
+    assert sbom_summary["metadata_gap_count"] == 0
+    assert sbom_summary["metadata_gap_types"] == []
+    assert sbom_summary["suppressed_file_noise_count"] == 6
+    assert sbom_summary["subject_component"]["name"] == "org/demo-model"
+    assert sbom_summary["vulnerability_count"] == 1
 
 
 def test_modelgate_diff_reports_nonzero_sbom_metadata_gap_delta(tmp_path: Path) -> None:

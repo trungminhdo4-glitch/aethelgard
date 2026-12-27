@@ -345,19 +345,54 @@ class DocumentIngestError(ValueError):
 
 
 def scan_input_dir(path: Path | str) -> list[Path]:
-    """Return local input files in stable order without entering generated/cached folders."""
+    """Return local input files in stable order without entering generated/cached folders.
+
+    Enforces strict symlink/realpath containment: every discovered file or symlink
+    under a directory root must resolve inside the resolved input root.
+    """
     root = Path(path)
+    if not root.exists():
+        if root.is_symlink():
+            raise DocumentIngestError("symlink target does not exist: %s" % root.name)
+        raise DocumentIngestError("input path does not exist: %s" % root)
+    try:
+        resolved_root = root.resolve(strict=True)
+    except OSError as exc:
+        raise DocumentIngestError("could not resolve input path: %s" % root.name) from exc
     if root.is_file():
         return [root]
-    if not root.exists():
-        raise DocumentIngestError("input path does not exist: %s" % root)
     if not root.is_dir():
         raise DocumentIngestError("input path must be a file or directory: %s" % root)
-    return [
-        candidate
-        for candidate in sorted(root.rglob("*"), key=lambda item: item.as_posix().casefold())
-        if candidate.is_file() and not any(part in EXCLUDED_DIR_NAMES for part in candidate.parts)
-    ]
+
+    files: list[Path] = []
+    for candidate in sorted(root.rglob("*"), key=lambda item: item.as_posix().casefold()):
+        rel_parts = candidate.relative_to(root).parts
+        if any(part in EXCLUDED_DIR_NAMES for part in rel_parts):
+            continue
+        if candidate.is_symlink():
+            resolved_candidate = _resolve_contained_path(candidate, resolved_root)
+            if resolved_candidate.is_file():
+                files.append(candidate)
+            continue
+        if candidate.is_file():
+            _resolve_contained_path(candidate, resolved_root)
+            files.append(candidate)
+    return files
+
+
+def _resolve_contained_path(candidate: Path, resolved_root: Path) -> Path:
+    """Resolve candidate and verify it stays strictly within resolved_root."""
+    try:
+        resolved = candidate.resolve(strict=True)
+    except OSError as exc:
+        raise DocumentIngestError(
+            "symlink or path cannot be resolved safely: %s" % candidate.name
+        ) from exc
+    try:
+        resolved.relative_to(resolved_root)
+    except ValueError as exc:
+        raise DocumentIngestError("symlink escapes input root: %s" % candidate.name) from exc
+    return resolved
 
 
 def detect_document_type(path: Path | str) -> SourceType:
@@ -1138,15 +1173,21 @@ def _bounded_text(text: str) -> str:
 
 
 def _guard_readable_non_secret_file(path: Path) -> None:
-    if not path.is_file():
-        raise DocumentIngestError("document source is not a file: %s" % path)
-    if _is_forbidden_source_path(path):
+    if _has_forbidden_path_markers(path):
         raise DocumentIngestError("forbidden secret-like document source path")
-    if path.stat().st_size > MAX_INGEST_FILE_BYTES:
+    try:
+        resolved = path.resolve(strict=True)
+    except OSError as exc:
+        raise DocumentIngestError("document source cannot be resolved: %s" % path.name) from exc
+    if not resolved.is_file():
+        raise DocumentIngestError("document source is not a file: %s" % path)
+    if _has_forbidden_path_markers(resolved):
+        raise DocumentIngestError("forbidden secret-like document source path")
+    if resolved.stat().st_size > MAX_INGEST_FILE_BYTES:
         raise DocumentIngestError("file exceeds ingest size limit: %s" % path.name)
 
 
-def _is_forbidden_source_path(path: Path) -> bool:
+def _has_forbidden_path_markers(path: Path) -> bool:
     for part in path.parts:
         lowered = part.lower()
         if lowered == ".env" or lowered.startswith(".env."):
@@ -1155,6 +1196,16 @@ def _is_forbidden_source_path(path: Path) -> bool:
             return True
     suffix = PureWindowsPath(path.name.lower()).suffix or PurePosixPath(path.name.lower()).suffix
     return suffix in FORBIDDEN_SOURCE_SUFFIXES
+
+
+def _is_forbidden_source_path(path: Path) -> bool:
+    if _has_forbidden_path_markers(path):
+        return True
+    try:
+        resolved = path.resolve(strict=True)
+    except OSError:
+        return False
+    return _has_forbidden_path_markers(resolved)
 
 
 def _safe_hash_or_empty(path: Path) -> str:

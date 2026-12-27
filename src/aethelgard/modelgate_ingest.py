@@ -22,10 +22,14 @@ from aethelgard.errors import (
     EXIT_MODELGATE_INCOMPLETE,
     EXIT_MODELGATE_REVIEW_REQUIRED,
 )
+from aethelgard.redaction_preflight import has_sensitive_markers, mask_sensitive_text
 from aethelgard.sbom import (
     FORBIDDEN_SBOM_EXPORT_MARKERS,
+    MAX_COMPONENTS,
+    SbomError,
     build_sbom_findings_report,
     build_sbom_inventory,
+    read_bounded_sbom_json,
 )
 
 MODELGATE_BRIDGE_SCHEMA_VERSION: Final[str] = "1.3"
@@ -602,6 +606,289 @@ def coverage_state(cov: Mapping[str, Any] | None) -> str:
     return "valid" if cov.get("present") else "absent"
 
 
+_FILE_NOISE_GAP_TYPES: Final[frozenset[str]] = frozenset(
+    {"missing_license", "unknown_package_id"}
+)
+_MODEL_COMPONENT_TYPES: Final[frozenset[str]] = frozenset({"machine-learning-model", "data"})
+
+
+_REDACTED_ASSIGNMENT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:api[_-]?key|authorization|cookie|password|passwd|refresh[_-]?token|"
+    r"secret|token|access[_-]?token)\s*=\s*\[(?:token|secret):redacted\]",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_cdx_text(text: str) -> str:
+    """Mask sensitive values and prevent redacted tags from tripping export marker guards."""
+    cleaned = mask_sensitive_text(text) if has_sensitive_markers(text) else text
+    cleaned = _REDACTED_ASSIGNMENT_RE.sub("[redacted]", cleaned)
+    return cleaned
+
+
+def _extract_cdx_properties(raw_props: Any) -> dict[str, str]:
+    """Extract CycloneDX ``properties[]`` into a deterministic string mapping."""
+    if not isinstance(raw_props, Sequence) or isinstance(raw_props, (str, bytes, bytearray)):
+        return {}
+    out: dict[str, str] = {}
+    for entry in raw_props:
+        if not isinstance(entry, Mapping):
+            continue
+        name = str(entry.get("name") or "").strip()
+        value = str(entry.get("value") or "").strip()
+        if name:
+            out[name] = _sanitize_cdx_text(value)
+    return dict(sorted(out.items()))
+
+
+def _extract_cdx_subject_component(raw: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Preserve CycloneDX 1.6 ``metadata.component`` (model/dataset identity)."""
+    metadata = raw.get("metadata")
+    if not isinstance(metadata, Mapping):
+        return None
+    comp = metadata.get("component")
+    if not isinstance(comp, Mapping):
+        return None
+    bom_ref = str(comp.get("bom-ref") or "").strip()
+    comp_type = str(comp.get("type") or "").strip()
+    name = str(comp.get("name") or "").strip()
+    version = str(comp.get("version") or "").strip()
+    purl = str(comp.get("purl") or "").strip()
+    if not (bom_ref or name or version):
+        return None
+    props = _extract_cdx_properties(comp.get("properties"))
+    return {
+        "bom_ref": bom_ref,
+        "type": comp_type or "unknown",
+        "name": name,
+        "version": version,
+        "purl": purl,
+        "repository_url": props.get("modelgate:repository_url", ""),
+        "repo_type": props.get("modelgate:repo_type", ""),
+        "mode": props.get("modelgate:mode", ""),
+        "properties": props,
+    }
+
+
+def _classify_cdx_components(
+    raw_components: Any,
+    subject_component: Mapping[str, Any] | None,
+    *,
+    max_depth: int = 32,
+) -> tuple[dict[str, dict[str, str]], set[tuple[str, str, str]], dict[str, int]]:
+    """Classify CycloneDX components by type and build a ``bom-ref`` lookup table."""
+    ref_index: dict[str, dict[str, str]] = {}
+    file_identities: set[tuple[str, str, str]] = set()
+    counts = {"file": 0, "model": 0, "package": 0}
+
+    if subject_component is not None and subject_component.get("bom_ref"):
+        ref_index[str(subject_component["bom_ref"])] = {
+            "bom_ref": str(subject_component["bom_ref"]),
+            "name": str(subject_component.get("name") or ""),
+            "type": str(subject_component.get("type") or "unknown"),
+            "role": str(subject_component.get("repo_type") or "subject"),
+        }
+
+    def _walk(items: Any, depth: int = 1) -> None:
+        if not isinstance(items, Sequence) or isinstance(items, (str, bytes, bytearray)):
+            return
+        if depth > max_depth:
+            raise SbomError("CycloneDX component nesting depth exceeds maximum")
+        for item in items:
+            if not isinstance(item, Mapping):
+                continue
+            comp_type = str(item.get("type") or "").strip().lower()
+            name = str(item.get("name") or "").strip()
+            version = str(item.get("version") or "").strip()
+            purl = str(item.get("purl") or "").strip()
+            bom_ref = str(item.get("bom-ref") or "").strip()
+            props = _extract_cdx_properties(item.get("properties"))
+            role = props.get("modelgate:role", "")
+            if comp_type == "file":
+                counts["file"] += 1
+                file_identities.add((name.casefold(), version.casefold(), purl.casefold()))
+            elif comp_type in _MODEL_COMPONENT_TYPES:
+                counts["model"] += 1
+            else:
+                counts["package"] += 1
+            if bom_ref:
+                ref_index[bom_ref] = {
+                    "bom_ref": bom_ref,
+                    "name": name,
+                    "type": comp_type or "unknown",
+                    "role": role,
+                }
+            if "components" in item:
+                _walk(item.get("components"), depth + 1)
+
+    _walk(raw_components, depth=1)
+    return ref_index, file_identities, counts
+
+
+def _extract_cdx_vulnerabilities(
+    raw: Mapping[str, Any],
+    *,
+    ref_index: Mapping[str, Mapping[str, str]],
+    sbom_sha256: str,
+) -> list[dict[str, Any]]:
+    """Preserve CycloneDX 1.6 ``vulnerabilities[]`` with resolved component provenance."""
+    raw_vulns = raw.get("vulnerabilities")
+    if not isinstance(raw_vulns, Sequence) or isinstance(raw_vulns, (str, bytes, bytearray)):
+        return []
+    out: list[dict[str, Any]] = []
+    for entry in list(raw_vulns)[:MAX_COMPONENTS]:
+        if not isinstance(entry, Mapping):
+            continue
+        vuln_id = str(entry.get("id") or "UNKNOWN").strip() or "UNKNOWN"
+        source_obj = entry.get("source")
+        source_name = (
+            str(source_obj.get("name") or "").strip() if isinstance(source_obj, Mapping) else ""
+        )
+        raw_desc = str(entry.get("description") or "").strip()
+        description = _sanitize_cdx_text(raw_desc)
+
+        severity = "info"
+        rating_method = ""
+        ratings = entry.get("ratings")
+        if isinstance(ratings, Sequence) and not isinstance(ratings, (str, bytes, bytearray)):
+            for rating in ratings:
+                if not isinstance(rating, Mapping):
+                    continue
+                cand_sev = str(rating.get("severity") or "").strip().lower()
+                if cand_sev in SEVERITY_RANK:
+                    severity = cand_sev
+                    rating_method = str(rating.get("method") or "").strip()
+                    break
+
+        affected_refs: list[str] = []
+        affects = entry.get("affects")
+        if isinstance(affects, Sequence) and not isinstance(affects, (str, bytes, bytearray)):
+            for aff in affects:
+                if isinstance(aff, Mapping):
+                    ref = str(aff.get("ref") or "").strip()
+                    if ref:
+                        affected_refs.append(ref)
+        affected_refs = sorted(set(affected_refs))
+        affected_components = [
+            dict(
+                ref_index.get(
+                    ref,
+                    {"bom_ref": ref, "name": "", "type": "unknown", "role": ""},
+                )
+            )
+            for ref in affected_refs
+        ]
+        out.append(
+            {
+                "id": vuln_id,
+                "source_name": source_name,
+                "severity": severity,
+                "rating_method": rating_method,
+                "description": description,
+                "affected_refs": affected_refs,
+                "affected_components": affected_components,
+                "provenance": {
+                    "source_format": "cyclonedx-1.6",
+                    "sbom_sha256": sbom_sha256,
+                    "affected_refs": affected_refs,
+                },
+                "mapped_controls": list(MODELGATE_MAPPED_CONTROLS),
+                "review_status": (
+                    "needs_manual_review"
+                    if SEVERITY_RANK.get(severity, 0) >= 3
+                    else "informational"
+                ),
+            }
+        )
+    out.sort(
+        key=lambda item: (
+            -SEVERITY_RANK.get(item["severity"], 0),
+            item["id"],
+            item["affected_refs"],
+        )
+    )
+    return out
+
+
+def ingest_modelgate_cyclonedx(sbom_path: Path | str) -> dict[str, Any]:
+    """Ingest a ModelGate CycloneDX 1.6 SBOM with full semantic fidelity.
+
+    - Preserves ``metadata.component`` (model/dataset subject identity).
+    - Preserves ``vulnerabilities[]`` with resolved ``affects[]`` component provenance.
+    - Separates ``type == "file"`` model artifacts from software packages so file-level
+      entries do not emit false ``missing_license`` / ``unknown_package_id`` noise.
+    """
+    path = Path(sbom_path)
+    raw = read_bounded_sbom_json(path, label="SBOM")
+    inv = build_sbom_inventory(path)
+    sbom_rep = build_sbom_findings_report(path)
+    sbom_sha256 = str(inv.get("sbom_sha256") or "")
+
+    subject_component = _extract_cdx_subject_component(raw)
+    ref_index, file_identities, class_counts = _classify_cdx_components(
+        raw.get("components"), subject_component
+    )
+
+    # Map inventory component_id -> (name, version, purl) to distinguish file-artifact noise.
+    inv_components = inv.get("components")
+    comp_by_id: dict[str, tuple[str, str, str]] = {}
+    if isinstance(inv_components, Sequence) and not isinstance(
+        inv_components, (str, bytes, bytearray)
+    ):
+        for comp in inv_components:
+            if isinstance(comp, Mapping):
+                comp_by_id[str(comp.get("component_id") or "")] = (
+                    str(comp.get("name") or "").casefold(),
+                    str(comp.get("version") or "").casefold(),
+                    str(comp.get("purl") or "").casefold(),
+                )
+
+    raw_sbom_findings = sbom_rep.get("findings")
+    sbom_findings: list[Mapping[str, Any]] = (
+        [f for f in raw_sbom_findings if isinstance(f, Mapping)]
+        if isinstance(raw_sbom_findings, Sequence)
+        and not isinstance(raw_sbom_findings, (str, bytes, bytearray))
+        else []
+    )
+    relevant_findings: list[Mapping[str, Any]] = []
+    suppressed_file_noise_count = 0
+    for finding in sbom_findings:
+        comp_id = str(finding.get("component_id") or "")
+        finding_type = str(finding.get("finding_type") or "")
+        if comp_by_id.get(comp_id) in file_identities and finding_type in _FILE_NOISE_GAP_TYPES:
+            suppressed_file_noise_count += 1
+            continue
+        relevant_findings.append(finding)
+
+    vulnerabilities = _extract_cdx_vulnerabilities(
+        raw,
+        ref_index=ref_index,
+        sbom_sha256=sbom_sha256,
+    )
+    raw_comp_count = inv.get("component_count")
+    component_count = raw_comp_count if _is_count(raw_comp_count) else 0
+
+    summary: dict[str, Any] = {
+        "inventory_id": str(inv.get("inventory_id") or ""),
+        "sbom_sha256": sbom_sha256,
+        "spec_version": str(raw.get("specVersion") or ""),
+        "component_count": component_count,
+        "component_classification": {
+            "file": class_counts["file"],
+            "model": class_counts["model"],
+            "package": class_counts["package"],
+        },
+        "metadata_gap_count": len(relevant_findings),
+        "metadata_gap_types": sorted({str(f["finding_type"]) for f in relevant_findings}),
+        "suppressed_file_noise_count": suppressed_file_noise_count,
+        "subject_component": subject_component,
+        "vulnerability_count": len(vulnerabilities),
+        "vulnerabilities": vulnerabilities,
+    }
+    _assert_no_forbidden_markers(summary)
+    return summary
+
+
 def ingest_modelgate_snapshot(
     report_path: Path | str,
     sbom_path: Path | str | None = None,
@@ -659,27 +946,27 @@ def ingest_modelgate_snapshot(
 
     sbom_summary: dict[str, Any] | None = None
     if sbom_path is not None:
-        inv = build_sbom_inventory(sbom_path)
-        sbom_rep = build_sbom_findings_report(sbom_path)
-        raw_sbom_findings = sbom_rep.get("findings")
-        sbom_findings: list[Mapping[str, Any]] = (
-            [f for f in raw_sbom_findings if isinstance(f, Mapping)]
-            if isinstance(raw_sbom_findings, Sequence)
-            and not isinstance(raw_sbom_findings, (str, bytes, bytearray))
-            else []
-        )
-        raw_comp_count = inv.get("component_count")
-        component_count = raw_comp_count if _is_count(raw_comp_count) else 0
-        sbom_summary = {
-            "inventory_id": str(inv.get("inventory_id") or ""),
-            "sbom_sha256": str(inv.get("sbom_sha256") or ""),
-            "component_count": component_count,
-            "metadata_gap_count": len(sbom_findings),
-            "metadata_gap_types": sorted({str(f["finding_type"]) for f in sbom_findings}),
-        }
+        sbom_summary = ingest_modelgate_cyclonedx(sbom_path)
 
     worst = str(summary.get("worst") or "none").lower()
     repo_id = str(repo.get("id") or "").strip()
+    consistency_warnings = _input_consistency(
+        repo, repo_id, analysis, summary, normalized_findings
+    )
+    if sbom_summary is not None:
+        sbom_consistency_notes: list[str] = []
+        subject = sbom_summary.get("subject_component")
+        if isinstance(subject, Mapping):
+            subj_name = str(subject.get("name") or "").strip()
+            subj_ver = str(subject.get("version") or "").strip()
+            repo_rev = str(repo.get("revision") or "unknown").strip()
+            pinned_rev = str(repo.get("pinned_revision") or "").strip()
+            known_revs = {rev for rev in (repo_rev, pinned_rev) if rev and rev != "unknown"}
+            if subj_name and repo_id and subj_name != repo_id:
+                sbom_consistency_notes.append("sbom_subject_repo_mismatch")
+            if subj_ver and known_revs and subj_ver not in known_revs:
+                sbom_consistency_notes.append("sbom_subject_revision_mismatch")
+        sbom_summary["consistency_notes"] = sbom_consistency_notes
     provenance = {
         "canonicalization": CANONICALIZATION_ID,
         "report_file_sha256": str(raw.get("_raw_sha256") or ""),
@@ -722,9 +1009,7 @@ def ingest_modelgate_snapshot(
         },
         "scan_coverage": scan_coverage,
         "duplicate_finding_identities": sorted(set(duplicate_identities)),
-        "input_consistency_warnings": _input_consistency(
-            repo, repo_id, analysis, summary, normalized_findings
-        ),
+        "input_consistency_warnings": consistency_warnings,
         "severity_summary": {
             "critical": summary["critical"] if _is_count(summary.get("critical")) else 0,
             "high": summary["high"] if _is_count(summary.get("high")) else 0,
@@ -1068,12 +1353,16 @@ def diff_modelgate_snapshots(
 
     sbom_delta: dict[str, Any] | None = None
     if baseline.get("sbom") is not None and current.get("sbom") is not None:
+        base_sbom = baseline["sbom"]
+        curr_sbom = current["sbom"]
         sbom_delta = {
-            "component_count_delta": current["sbom"]["component_count"]
-            - baseline["sbom"]["component_count"],
-            "metadata_gap_delta": current["sbom"]["metadata_gap_count"]
-            - baseline["sbom"]["metadata_gap_count"],
+            "component_count_delta": curr_sbom["component_count"] - base_sbom["component_count"],
+            "metadata_gap_delta": curr_sbom["metadata_gap_count"] - base_sbom["metadata_gap_count"],
         }
+        base_vcount = int(base_sbom.get("vulnerability_count") or 0)
+        curr_vcount = int(curr_sbom.get("vulnerability_count") or 0)
+        if base_vcount > 0 or curr_vcount > 0:
+            sbom_delta["vulnerability_count_delta"] = curr_vcount - base_vcount
 
     has_input_inconsistency = any(
         w.startswith(("baseline_input_inconsistent:", "current_input_inconsistent:"))
