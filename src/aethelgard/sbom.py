@@ -175,24 +175,30 @@ def _findings_document(
     }
 
 
-def _read_sbom_json(path: Path) -> Mapping[str, object]:
+def read_bounded_sbom_json(path: Path, *, label: str = "SBOM") -> Mapping[str, object]:
+    """Read and parse a JSON object file under MAX_SBOM_FILE_BYTES with UTF-8/JSON guards."""
     try:
         with path.open("rb") as input_file:
             raw_bytes = input_file.read(MAX_SBOM_FILE_BYTES + 1)
     except OSError as exc:
-        raise SbomError("could not read SBOM: %s" % _safe_path_label(path)) from exc
+        raise SbomError("could not read %s: %s" % (label, _safe_path_label(path))) from exc
     if len(raw_bytes) > MAX_SBOM_FILE_BYTES:
-        raise SbomError("SBOM exceeds size limit: %s" % _safe_path_label(path))
+        raise SbomError("%s exceeds size limit: %s" % (label, _safe_path_label(path)))
     try:
         payload = json.loads(raw_bytes.decode("utf-8"))
     except UnicodeDecodeError as exc:
-        raise SbomError("invalid SBOM UTF-8: %s" % _safe_path_label(path)) from exc
+        raise SbomError("invalid %s UTF-8: %s" % (label, _safe_path_label(path))) from exc
     except json.JSONDecodeError as exc:
-        raise SbomError("invalid SBOM JSON: %s" % _safe_path_label(path)) from exc
+        raise SbomError("invalid %s JSON: %s" % (label, _safe_path_label(path))) from exc
     if not isinstance(payload, Mapping):
-        raise SbomError("SBOM must contain a JSON object")
-    _validate_supported_format(payload)
+        raise SbomError("%s must contain a JSON object" % label)
     return cast(Mapping[str, object], payload)
+
+
+def _read_sbom_json(path: Path) -> Mapping[str, object]:
+    payload = read_bounded_sbom_json(path, label="SBOM")
+    _validate_supported_format(payload)
+    return payload
 
 
 def _validate_supported_format(payload: Mapping[str, object]) -> None:

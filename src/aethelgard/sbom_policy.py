@@ -8,14 +8,13 @@ Offline, deterministic, strictly metadata-driven.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, cast
 
 from aethelgard import __version__
-from aethelgard.sbom import SbomError
+from aethelgard.sbom import SbomError, read_bounded_sbom_json
 
 SBOM_POLICY_SCHEMA: Final[str] = "aethelgard/sbom-policy-eval@1"
 SBOM_POLICY_DISCLAIMER: Final[str] = (
@@ -93,15 +92,7 @@ _ALLOWED_POLICY_KEYS: Final[frozenset[str]] = frozenset(
 def load_sbom_policy(path: Path | str) -> SbomDiffPolicy:
     """Load and validate an SBOM diff policy JSON file (fail-closed)."""
     source = Path(path)
-    try:
-        raw = json.loads(source.read_text(encoding="utf-8"))
-    except OSError as exc:
-        raise SbomError(f"could not read SBOM policy: {source.name}") from exc
-    except json.JSONDecodeError as exc:
-        raise SbomError(f"invalid SBOM policy JSON: {source.name}") from exc
-    if not isinstance(raw, Mapping):
-        raise SbomError("SBOM policy must be a JSON object")
-    data = cast(Mapping[str, object], raw)
+    data = read_bounded_sbom_json(source, label="SBOM policy")
     unknown = sorted(str(k) for k in data if k not in _ALLOWED_POLICY_KEYS)
     if unknown:
         raise SbomError(f"unknown SBOM policy key(s): {', '.join(unknown)}")
