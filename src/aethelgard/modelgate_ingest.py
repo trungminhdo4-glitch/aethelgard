@@ -662,9 +662,10 @@ def ingest_modelgate_snapshot(
         inv = build_sbom_inventory(sbom_path)
         sbom_rep = build_sbom_findings_report(sbom_path)
         raw_sbom_findings = sbom_rep.get("findings")
-        sbom_findings: list[dict[str, Any]] = (
-            [f for f in raw_sbom_findings if isinstance(f, dict)]
-            if isinstance(raw_sbom_findings, list)
+        sbom_findings: list[Mapping[str, Any]] = (
+            [f for f in raw_sbom_findings if isinstance(f, Mapping)]
+            if isinstance(raw_sbom_findings, Sequence)
+            and not isinstance(raw_sbom_findings, (str, bytes, bytearray))
             else []
         )
         raw_comp_count = inv.get("component_count")

@@ -21,6 +21,7 @@ SBOM_COMPONENT_ID_PREFIX: Final[str] = "SBOM-C-"
 SBOM_FINDING_ID_PREFIX: Final[str] = "SBOM-F-"
 SBOM_ID_HASH_CHARS: Final[int] = 12
 SBOM_HASH_CHUNK_SIZE_BYTES: Final[int] = 1_048_576
+MAX_SBOM_FILE_BYTES: Final[int] = 25 * 1024 * 1024
 MAX_COMPONENTS: Final[int] = 2_000
 MAX_COMPONENT_NESTING_DEPTH: Final[int] = 8
 MAX_COMPONENT_FIELD_CHARS: Final[int] = 256
@@ -176,9 +177,16 @@ def _findings_document(
 
 def _read_sbom_json(path: Path) -> Mapping[str, object]:
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        with path.open("rb") as input_file:
+            raw_bytes = input_file.read(MAX_SBOM_FILE_BYTES + 1)
     except OSError as exc:
         raise SbomError("could not read SBOM: %s" % _safe_path_label(path)) from exc
+    if len(raw_bytes) > MAX_SBOM_FILE_BYTES:
+        raise SbomError("SBOM exceeds size limit: %s" % _safe_path_label(path))
+    try:
+        payload = json.loads(raw_bytes.decode("utf-8"))
+    except UnicodeDecodeError as exc:
+        raise SbomError("invalid SBOM UTF-8: %s" % _safe_path_label(path)) from exc
     except json.JSONDecodeError as exc:
         raise SbomError("invalid SBOM JSON: %s" % _safe_path_label(path)) from exc
     if not isinstance(payload, Mapping):
