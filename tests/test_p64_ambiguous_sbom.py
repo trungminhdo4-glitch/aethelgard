@@ -84,7 +84,9 @@ def test_ambiguous_cyclonedx_missing_metadata_component_and_unknown_type(tmp_pat
     out = tmp_path / "inv.json"
     inv = build_sbom_inventory(p, out)
     assert inv["component_count"] == 2
-    assert len(inv["components"]) == 2
+    components = inv["components"]
+    assert isinstance(components, (list, tuple))
+    assert len(components) == 2
 
 
 def test_ambiguous_deeply_nested_cyclonedx_fails_closed(tmp_path: Path) -> None:
